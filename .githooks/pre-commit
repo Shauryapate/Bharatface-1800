@@ -1,0 +1,14 @@
+#!/bin/sh
+# BharatFace-1800 privacy guard. Enabled with: git config core.hooksPath .githooks
+# Fails closed: if the guard cannot run, the commit is blocked.
+repo_root=$(git rev-parse --show-toplevel) || exit 2
+if [ -x "$repo_root/.venv/bin/python" ]; then
+  PY="$repo_root/.venv/bin/python"
+else
+  PY=$(command -v python3)
+fi
+if [ -z "$PY" ]; then
+  echo "privacy guard: python3 not found; commit blocked" >&2
+  exit 2
+fi
+PYTHONPATH="$repo_root/src" exec "$PY" -m bharatface.privacy.guard --staged --repo "$repo_root"

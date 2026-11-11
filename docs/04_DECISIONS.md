@@ -1,0 +1,106 @@
+# 04 — Decisions and licence register
+
+## Licence register
+
+Checked on the project pages on 2026-11-11. "Research only" is acceptable for
+this project (non-commercial research) and blocks any commercial reuse.
+
+| Component | Licence found | Class | Use here |
+|---|---|---|---|
+| InsightFace code | MIT | permissive | yes |
+| InsightFace pretrained models (`buffalo_l` etc.) | "non-commercial research purposes only"; commercial use needs a licence from InsightFace | research only | baseline model |
+| OpenCV Zoo YuNet (detector) | MIT | permissive | detector comparison |
+| OpenCV Zoo SFace (recognition) | Apache 2.0 | permissive | permissive baseline |
+| dlib face recognition model | repository is CC0; the 68-point landmark model is excluded from commercial use | permissive (recognition model) | optional third model |
+| EdgeFace repository | BSD 3-Clause | permissive (code) | candidate small model; weight terms to be re-checked at download |
+| AdaFace repository | MIT; weights trained on MS1M, WebFace and similar research datasets | code permissive, weights unclear | candidate; needs PyTorch, so low priority |
+| OFIQ (face image quality, ISO/IEC 29794-5 reference) | MIT for the code; bundled models have separate licence files | to check at build | stretch comparison for RQ3 |
+| LFW (public sanity dataset) | original licence no longer on the official site; terms unclear | unclear | user downloads it; nothing redistributed |
+| DigiFace-1M (synthetic faces) | "non-commercial research"; full text not read | research only | fallback public dataset |
+
+Open licence items: EdgeFace weights, OFIQ bundled models, DigiFace-1M full
+text, and whichever local LLM is chosen later.
+
+## Decision log
+
+| ID | Decision | Reason | Alternative rejected |
+|---|---|---|---|
+| A1 | Detect and align every image once; store 112×112 crops; run each recognition model on crops | Detection dominates CPU cost; this makes multi-model comparison affordable | Full pipeline per model: about 16 hours each |
+| A2 | Separate project from PunchGuard-AI; port its tested pieces (catalogue parsing, padded retry, thread pinning, checkpointing) | Different purpose and audience; avoids coupling research code to an application | One merged repository |
+| A3 | Baseline model is `buffalo_l` | Strong, already validated on this data, allowed for non-commercial research | — |
+| A4 | Permissive comparison pipeline is YuNet + SFace | Both verified permissive, both ONNX, both small | dlib alone: older and weaker |
+| A5 | ONNX Runtime on CPU, one thread per process, at most 4 processes | Measured: default threading was 14× slower; each process uses about 1 GB | PyTorch runtime: larger install, no benefit for inference |
+| A6 | Embeddings as float16 memory-mapped arrays; tables as Parquet; queries with DuckDB | No server, low memory, 52,881 × 512 float16 is about 54 MB per model | PostgreSQL + pgvector: unnecessary at this size |
+| A7 | No vector index (FAISS) | A 1,000-identity gallery is a single small matrix product | FAISS: only useful far beyond this scale |
+| A8 | Learned components use scikit-learn and NumPy on frozen embeddings | Trains in seconds on CPU | PyTorch only if a projection head in RQ6 needs it |
+| A9 | Identity-disjoint 60/40 dev/test split by keyed hash | Stable when data changes; prevents identity leakage | Random image-level split: leaks identities |
+| A10 | Confidence intervals by bootstrap over identities | Pairs from one person are correlated | Pair-level bootstrap: intervals too narrow |
+| A11 | Pseudonymise IDs at ingest with HMAC | Real IDs never reach outputs | Plain hash: reversible by enumeration of ID numbers |
+| A12 | Public sanity check on a user-downloaded public dataset | Lets others verify the code without private data | Publishing any private sample |
+| A13 | Experiment tracking with plain run folders (config, git commit, data hash, metrics JSON) first; MLflow local store only if run count makes folders unwieldy | Fewest moving parts | MLflow from day one |
+| A14 | GenAI is optional, last, local only | It adds nothing to the research claims; paid APIs are excluded by the brief | Building the project around an LLM |
+| A15 | No demographic attribute inference | No labels; inferring them from faces is unreliable and a privacy harm | Running an age/gender classifier |
+
+Decisions are revisited at each phase gate; changes are appended, not edited.
+
+### Revision 2 additions (2026-11-11)
+
+| ID | Decision | Reason | Alternative rejected |
+|---|---|---|---|
+| A5b | At most 3 worker processes, 4 GB memory limit, raised only after measurement | Owner decision | 4 workers / 8 GB (A5) |
+| A9b | Split train 50 / val 20 / test 30 by identity | Training is now in scope, so a separate training split is needed | 60/40 dev/test (A9) |
+| A16 | Deduplicate by file content hash; a duplicate batch is skipped and logged, never deleted | One batch exists twice, byte for byte | Dropping folders by name |
+| A17 | Align all 52,881 eligible images; run experiments on the ~21.8k research set | Owner requires full processing; the research protocols use at most 24 punches per identity | Aligning only the research set |
+| A18 | Registration photos read from both `registration/` and `registered_image/` | 797 registrations were missed by the first ingest | — |
+| A19 | Fine-tune only under the pre-stated rule in plan §7 | Avoid tuning effort with no measured need | Fine-tuning by default |
+| A20 | Cloud GPU (Kaggle) only after written external-processing authorisation (B2); private dataset and notebook; outputs deleted | Owner and governance requirement | Uploading by default |
+| A21 | Export the chosen model to ONNX, INT8 only if accuracy holds on val | Fast CPU inference on Ubuntu | Shipping the training framework |
+| A22 | Enrolment = adding templates to a gallery; model weights never change | Requirement R4 | Retraining per new user |
+| A23 | No licence file; private-project notice instead | Owner decision | MIT (proposed earlier) |
+| A24 | Claude Code never opens employee images and only sees aggregate output from private runs | Claude Code is an online service; governance rule 1 | Inspecting faces through the assistant |
+| A25 | Open-set probes come from held-out identities, not unregistered ones | Only 3 identities lack a registration photo | Natural non-mated probes (dropped) |
+
+### Revision 3 additions (2026-11-11)
+
+| ID | Decision | Reason | Alternative rejected |
+|---|---|---|---|
+| A16b | Uncertain folders get a catalogue status (`suspected_duplicate`, `under_inspection`); never deleted or permanently excluded; decisions logged in `DATA_DECISION_LOG.md` | Owner decision Q-D | Skipping the duplicate batch outright (A16) |
+| A26 | Rootless Docker via Docker's official `docker-ce-rootless-extras` only, side by side with Ubuntu's `docker.io` | `docker-ce` conflicts with `docker.io`, which the MoneyLens project uses; the add-on needs neither | Full `docker-ce` switch (kept as fallback B) |
+| A27 | After rootless setup, the default Docker context goes back to `default`; BharatFace selects `rootless` in its Makefile | The setup tool switches the default context, which would redirect MoneyLens | Leaving the context switched |
+| A28 | FastAPI backend and a separate HTML/CSS/JavaScript frontend (Vite, ECharts, Lucide, self-hosted Inter); OpenAPI is the contract | Owner decision Q-B; redesignable UI | Streamlit; server-rendered templates |
+| A29 | Private and demo backends are separate entrypoints; the demo does not import private routers | Separation enforced in code, not only in configuration | One app with a mode flag |
+| A30 | Public demo uses synthetic data and synthetic embeddings, no face images, no visitor uploads | No private data online; no collection of visitors' biometric data | Live face uploads in the demo |
+| A31 | Demo frontend on Vercel, demo API on Render, free tiers, deployed only with explicit approval; limits and terms checked at deploy time | Owner requirement F4, F9, F10 | Paid hosting |
+| A32 | Alignment in two stages: research set (3a), remaining images (3b) | Owner decision Q-A | One 25-hour job |
+
+### Phase 1 additions (2026-11-11)
+
+| ID | Decision | Reason | Alternative rejected |
+|---|---|---|---|
+| A33 | Containers run as container root under **rootless** Docker | In rootless mode container root is the unprivileged host user, so files written to bind mounts belong to the owner; a non-root container user maps to a subordinate UID and produces files the owner cannot easily manage. Hardening instead: read-only root filesystem, all capabilities dropped, no-new-privileges, no network for data jobs | Non-root user inside the image (planned in rev. 3 §8) |
+| A34 | Rootless dry run done unprivileged: apt run as the normal user against copied package lists | Gives the owner a real dry-run result before any `sudo` | Asking the owner to add the repository first just to see the dry run |
+| A35 | Privacy guard is standard-library only and fails closed | The Git hook must run with any Python and must block the commit if it cannot check | A guard depending on project packages |
+| A36 | Employee IDs are detected by HMAC digests kept in the private folder, never stored in the repository | Lets the guard recognise real IDs without the repository containing them | A plain ID list in the repo |
+| A37 | ECharts is added in the first phase that draws a chart (phase 4) | Phase 1 has no data to chart; avoids shipping unused code | Installing it now |
+
+
+### Phase 1 completion additions (2026-11-11)
+
+| ID | Decision | Reason | Alternative rejected |
+|---|---|---|---|
+| A38 | All private work runs in Docker, not natively | Measured container overhead on CPU arithmetic is 1–3%, inside this laptop's run-to-run noise, while the containers give kernel-enforced memory limits and real network blocking | Running jobs natively "for speed" |
+| A39 | The Vite services bind-mount only `src/`, `public/`, `index.html`, `vite.config.js` and the two mode files, each read-only; `node_modules` stays the image's own copy | A read-only bind over the whole `/app` makes Docker unable to create the `node_modules` mountpoint, so the service cannot start; this keeps live reload and lets the container write nothing into the project folder | Binding the whole `frontend/` folder; making the bind writable |
+
+### Phase 2 additions (2026-11-11)
+
+| ID | Decision | Reason | Alternative rejected |
+|---|---|---|---|
+| A40 | Catalogue tables stored as Parquet (zstd) via `pyarrow` 26.0.1 (Apache-2.0) | Architecture specifies `catalog.parquet`; typed columns; 52,881 rows in 2 MB. Image grows ~235 MB | SQLite (stdlib, but deviates from the approved layout); CSV (untyped) |
+| A41 | `catalog.parquet` keeps `rel_path` | Phase 3 must open each image once; the path contains the folder name, so the file is confined to the `700` private folder and blocked from Git and export by type | A separate reversible id-to-path map: same exposure, more moving parts |
+| A42 | Keys stored as 64 hex characters, not raw bytes | Raw keys with an edge whitespace byte changed under `.strip()`, which would silently disable the guard's real-ID check | Raw bytes without stripping: the guard (phase 1) strips, so all readers would have to change |
+| A43 | Review sheets read with `zipfile` + `xml.etree`, size-capped and DTD-refusing; no Excel library | Two string columns; avoids a dependency that can open macros and external links in files Claude Code never inspects | `openpyxl`; `defusedxml` (another dependency for the same two checks) |
+| A44 | QA comments stored as a category and a length, never as text | Comments sometimes quote another employee's id | Storing the raw comment |
+| A45 | Duplicate detection staged by size, then 64 KiB prefix, then full SHA-256 | Exact, and read 1.44 GB instead of 10.1 GB | Hashing every file in full |
+| A46 | Split cut per batch on a keyed ordering, not drawn at random | Exact 50/20/30 per batch; reproducible; a new batch moves nobody | Random per-identity draw: proportions only in expectation |
+| A47 | Export gate checks any key containing a whole identity word; privacy guard also matches ids written as `<id>.0` | Both gaps found on real data in phase 2 | Exact key-name list; decimal-blind id regex |
+| A48 | An identity found in two folders is one identity with the batch key of its first folder in sorted order | One person must have exactly one split | Treating each folder as a separate identity |

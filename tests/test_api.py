@@ -1,0 +1,59 @@
+import subprocess
+import sys
+
+from fastapi.testclient import TestClient
+
+from bharatface_api import app_demo, app_private
+
+
+def test_private_health_and_system():
+    client = TestClient(app_private.create_app())
+    assert client.get("/api/v1/health").json()["mode"] == "private"
+    system = client.get("/api/v1/system").json()
+    assert system["max_workers"] == 3 and system["memory_limit_gb"] == 4
+    assert set(system) == {
+        "mode",
+        "max_workers",
+        "memory_limit_gb",
+        "dataset_configured",
+        "private_root_configured",
+        "phase",
+    }
+
+
+def test_demo_has_no_private_routes():
+    client = TestClient(app_demo.create_app())
+    assert client.get("/api/v1/health").json()["mode"] == "demo"
+    assert client.get("/api/v1/demo/info").json()["data"] == "synthetic"
+    assert client.get("/api/v1/system").status_code == 404
+    assert client.get("/docs").status_code == 404
+    paths = set(app_demo.create_app().openapi()["paths"])
+    assert paths == {"/api/v1/health", "/api/v1/demo/info"}
+
+
+def test_demo_import_does_not_load_private_code():
+    code = (
+        "import sys, bharatface_api.app_demo;"
+        "bad=[m for m in sys.modules if m.startswith('bharatface_api.routers.private')"
+        " or m=='bharatface_api.app_private'];"
+        "print(','.join(bad)); sys.exit(1 if bad else 0)"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout
+
+
+def test_security_headers_and_cors():
+    client = TestClient(app_private.create_app())
+    r = client.get("/api/v1/health", headers={"Origin": "http://localhost:5173"})
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
+    other = client.get("/api/v1/health", headers={"Origin": "http://evil.example"})
+    assert "access-control-allow-origin" not in other.headers
+
+
+def test_demo_cors_from_env(monkeypatch):
+    monkeypatch.setenv("CORS_ORIGINS", "https://demo.example")
+    client = TestClient(app_demo.create_app())
+    r = client.get("/api/v1/health", headers={"Origin": "https://demo.example"})
+    assert r.headers["access-control-allow-origin"] == "https://demo.example"

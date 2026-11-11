@@ -1,0 +1,106 @@
+"""Append-only access trail.
+
+Governance: *every command that reads private data appends to ``access.log``*.
+The log is the evidence that test-split discipline held and that nobody read
+what they should not have — so it must itself be harmless to keep: a line
+records **what kind** of data was touched and **how much**, never which person.
+
+Format: one JSON object per line (easy to append, easy to read back, no parser
+to maintain). Lines are appended with ``O_APPEND`` so two processes writing at
+once cannot interleave a partial line.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+LOG_FILE = "access.log"
+
+# Values that must never appear in a log line, whatever a caller passes.
+FORBIDDEN_KEYS = {"pid", "pids", "employee_id", "employee_ids", "path", "paths", "rel_path", "id"}
+ID_LIKE = re.compile(r"(?<!\d)\d{4,12}(?!\d)")
+
+
+class AccessLogError(RuntimeError):
+    pass
+
+
+def _scrub(value: Any) -> Any:
+    """Keep counts and short labels; drop anything that could identify a person."""
+    if isinstance(value, bool | int | float) or value is None:
+        return value
+    if isinstance(value, str):
+        # A free-form string may carry a path or an id; keep only short labels.
+        if len(value) > 120 or "/" in value or ID_LIKE.search(value):
+            return "<redacted>"
+        return value
+    if isinstance(value, Mapping):
+        return {k: _scrub(v) for k, v in value.items() if k not in FORBIDDEN_KEYS}
+    if isinstance(value, list | tuple):
+        return [_scrub(v) for v in value][:50]
+    return "<redacted>"
+
+
+def record(
+    private_root: Path,
+    action: str,
+    *,
+    dataset_read: bool = False,
+    split: str | None = None,
+    details: Mapping[str, Any] | None = None,
+) -> str:
+    """Append one line. Returns the line written, so a test can assert on it."""
+    private_root.mkdir(parents=True, exist_ok=True)
+    entry = {
+        "at": datetime.now(tz=UTC).isoformat(timespec="seconds"),
+        "action": action,
+        "dataset_read": dataset_read,
+        "split": split,
+        "pid_of_process": os.getpid(),
+        "details": _scrub(dict(details or {})),
+    }
+    line = json.dumps(entry, sort_keys=True, separators=(",", ":"))
+    path = private_root / LOG_FILE
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+    return line
+
+
+def read(private_root: Path, limit: int | None = None) -> list[dict[str, Any]]:
+    path = private_root / LOG_FILE
+    if not path.is_file():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if limit is not None:
+        lines = lines[-limit:]
+    out = []
+    for line in lines:
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def summary(private_root: Path) -> dict[str, Any]:
+    entries = read(private_root)
+    by_action: dict[str, int] = {}
+    test_reads = 0
+    for entry in entries:
+        by_action[entry.get("action", "?")] = by_action.get(entry.get("action", "?"), 0) + 1
+        if entry.get("split") == "test":
+            test_reads += 1
+    return {
+        "entries": len(entries),
+        "by_action": dict(sorted(by_action.items())),
+        "test_split_reads": test_reads,
+        "first": entries[0]["at"] if entries else None,
+        "last": entries[-1]["at"] if entries else None,
+    }

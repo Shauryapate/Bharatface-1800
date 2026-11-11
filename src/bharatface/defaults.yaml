@@ -1,0 +1,34 @@
+# Built-in defaults. Override with a YAML file (BF_CONFIG=path) or with
+# environment variables (see bharatface/config.py, ENV_OVERRIDES).
+# Never put employee data, IDs or secrets in any config file.
+
+project:
+  name: BharatFace-1800
+
+paths:
+  # Raw dataset, always opened read-only. Empty = not configured.
+  dataset_root: ""
+  # Private working folder for crops, embeddings, runs and secrets.
+  private_root: "~/bharatface-private"
+
+resources:
+  # Owner decision (plan rev. 3): 4 GB and 3 workers until measured otherwise.
+  max_workers: 3
+  memory_limit_gb: 4
+  # Hard ceilings so a typo cannot exhaust the laptop.
+  worker_ceiling: 8
+  memory_ceiling_gb: 12
+
+api:
+  host: 127.0.0.1
+  port: 8000
+  cors_origins:
+    - http://127.0.0.1:5173
+    - http://localhost:5173
+
+demo:
+  host: 127.0.0.1
+  port: 8001
+  cors_origins:
+    - http://127.0.0.1:5173
+    - http://localhost:5173

@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bharatface"
+version = "0.1.0"
+description = "BharatFace-1800: private face-recognition research lab (internal use only)"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+# No licence: private project. This classifier makes package indexes refuse uploads.
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+  "numpy>=1.26",
+  "pyyaml>=6.0",
+  "opencv-python-headless>=4.9",
+  "pyarrow>=16",
+  "pydantic>=2.6",
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-cov>=5.0", "ruff>=0.5", "httpx2>=2.0"]
+
+[project.scripts]
+bharatface = "bharatface.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src", "backend"]
+
+[tool.setuptools.package-data]
+bharatface = ["defaults.yaml"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["frontend", "discovery"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "S"]
+ignore = ["S101", "S603", "S607"]  # asserts in tests; subprocess calls are to fixed argv lists
+
+[tool.ruff.lint.isort]
+known-first-party = ["bharatface", "bharatface_api"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S105", "S106", "S108"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["bharatface", "bharatface_api"]

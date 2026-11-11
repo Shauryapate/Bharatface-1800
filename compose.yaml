@@ -1,0 +1,151 @@
+# BharatFace-1800 services. Always used through the rootless Docker context
+# (the Makefile sets DOCKER_CONTEXT=rootless; other projects are unaffected).
+name: bharatface
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+# Live source for the Vite dev servers, read-only. Only paths that already exist
+# in the image are mounted: a bind over the whole /app would need Docker to create
+# a mountpoint for node_modules inside a read-only mount, which fails. node_modules
+# therefore stays the image's own copy, installed from package-lock.json.
+x-web-source: &web-source
+  - { type: bind, source: ./frontend/src, target: /app/src, read_only: true }
+  - { type: bind, source: ./frontend/public, target: /app/public, read_only: true }
+  - { type: bind, source: ./frontend/index.html, target: /app/index.html, read_only: true }
+  - { type: bind, source: ./frontend/vite.config.js, target: /app/vite.config.js, read_only: true }
+  - { type: bind, source: ./frontend/.env.private, target: /app/.env.private, read_only: true }
+  - { type: bind, source: ./frontend/.env.demo, target: /app/.env.demo, read_only: true }
+
+x-python: &python
+  image: bharatface-python:dev
+  build:
+    context: .
+    dockerfile: docker/python.Dockerfile
+    target: runtime
+  <<: *hardening
+
+services:
+  # Lint + tests on synthetic data. No network, source mounted read-only.
+  test:
+    image: bharatface-python-test:dev
+    build:
+      context: .
+      dockerfile: docker/python.Dockerfile
+      target: test
+    <<: *hardening
+    profiles: [tools]
+    network_mode: none
+    working_dir: /workspace
+    environment:
+      HOME: /tmp
+      PYTHONPATH: /workspace/src:/workspace/backend
+      COVERAGE_FILE: /tmp/.coverage
+    volumes:
+      - { type: bind, source: ., target: /workspace, read_only: true }
+    command:
+      - sh
+      - -c
+      - >-
+        ruff check --no-cache . &&
+        ruff format --check --no-cache . &&
+        pytest -p no:cacheprovider --cov &&
+        python -m bharatface.privacy.guard --tree --repo /workspace
+    cpus: 2
+    mem_limit: 2g
+    memswap_limit: 2g
+
+  # Jobs on private data. NO network: this container cannot send anything anywhere.
+  lab:
+    <<: *python
+    profiles: [lab]
+    network_mode: none
+    environment:
+      BF_DATASET_ROOT: /data/dataset
+      BF_PRIVATE_ROOT: /data/private
+      BF_MAX_WORKERS: ${BF_LAB_WORKERS:-3}
+      BF_MEMORY_LIMIT_GB: ${BF_LAB_MEMORY_GB:-4}
+    volumes:
+      - type: bind
+        source: ${BF_DATASET_HOST:?set BF_DATASET_HOST (see .env.example)}
+        target: /data/dataset
+        read_only: true
+      - type: bind
+        source: ${BF_PRIVATE_HOST:?set BF_PRIVATE_HOST (see .env.example)}
+        target: /data/private
+    cpus: ${BF_LAB_WORKERS:-3}
+    mem_limit: ${BF_LAB_MEMORY_GB:-4}g
+    memswap_limit: ${BF_LAB_MEMORY_GB:-4}g
+
+  # Same limits as lab, no mounts: used for the Docker-vs-native benchmark.
+  bench:
+    <<: *python
+    profiles: [tools]
+    network_mode: none
+    command: ["bharatface", "bench-cpu"]
+    cpus: ${BF_LAB_WORKERS:-3}
+    mem_limit: ${BF_LAB_MEMORY_GB:-4}g
+    memswap_limit: ${BF_LAB_MEMORY_GB:-4}g
+
+  # Private backend, reachable from this machine only.
+  api:
+    <<: *python
+    command: ["uvicorn", "bharatface_api.app_private:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["127.0.0.1:8000:8000"]
+    mem_limit: 1g
+    memswap_limit: 1g
+
+  # Private frontend dev server (Vite), proxying /api to the private backend.
+  web:
+    image: bharatface-web:dev
+    build: { context: frontend, dockerfile: ../docker/frontend.Dockerfile, target: dev }
+    environment:
+      BF_PROXY_TARGET: http://api:8000
+    volumes: *web-source
+    tmpfs: [/tmp, /app/node_modules/.vite]
+    ports: ["127.0.0.1:5173:5173"]
+    depends_on: [api]
+    mem_limit: 768m
+
+  # Public-demo backend (synthetic data only), for local testing before any deploy.
+  demo:
+    <<: *python
+    profiles: [demo]
+    command: ["uvicorn", "bharatface_api.app_demo:app", "--host", "0.0.0.0", "--port", "8001"]
+    ports: ["127.0.0.1:8001:8001"]
+    mem_limit: 512m
+    memswap_limit: 512m
+
+  web-demo:
+    image: bharatface-web:dev
+    build: { context: frontend, dockerfile: ../docker/frontend.Dockerfile, target: dev }
+    profiles: [demo]
+    command: ["npm", "run", "dev:demo"]
+    environment:
+      BF_PROXY_TARGET: http://demo:8001
+      BF_WEB_PORT: "5174"
+    volumes: *web-source
+    tmpfs: [/tmp, /app/node_modules/.vite]
+    ports: ["127.0.0.1:5174:5174"]
+    depends_on: [demo]
+    mem_limit: 768m
+
+  # Frontend lint, tests and both builds. No network.
+  web-check:
+    image: bharatface-web-ci:dev
+    build: { context: frontend, dockerfile: ../docker/frontend.Dockerfile, target: ci }
+    profiles: [tools]
+    network_mode: none
+    mem_limit: 1g
+
+  # One-off: create/refresh frontend/package-lock.json (needs network for npm).
+  web-lock:
+    image: node:24-alpine
+    profiles: [tools]
+    working_dir: /app
+    volumes:
+      - { type: bind, source: ./frontend, target: /app }
+    command: ["npm", "install", "--package-lock-only", "--no-audit", "--no-fund"]

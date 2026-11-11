@@ -1,0 +1,215 @@
+"""``bharatface`` command-line interface.
+
+Phase 1 commands:
+
+* ``info``         show settings, with paths replaced by placeholders
+* ``doctor``       check the environment: Python, paths, permissions
+* ``bench-cpu``    single-thread CPU benchmark (Docker vs native comparison)
+* ``privacy-scan`` run the privacy guard over the project folder
+
+Output never contains dataset paths, filenames or IDs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import stat
+import sys
+from pathlib import Path
+
+from . import __version__
+from .config import ConfigError, Settings, load_settings
+from .logs import RedactingFilter, configure_logging, redaction_pairs
+
+
+def _cmd_info(settings: Settings, _args: argparse.Namespace) -> int:
+    payload = {
+        "version": __version__,
+        "config_source": settings.source,
+        "dataset_root": "<configured>" if settings.paths.dataset_root else "<not set>",
+        "private_root": "<configured>",
+        "max_workers": settings.resources.max_workers,
+        "memory_limit_gb": settings.resources.memory_limit_gb,
+        "api": f"{settings.api.host}:{settings.api.port}",
+        "demo": f"{settings.demo.host}:{settings.demo.port}",
+    }
+    print(json.dumps(payload, indent=2))
+    return 0
+
+
+def _check(label: str, ok: bool, detail: str = "") -> bool:
+    mark = "ok  " if ok else "FAIL"
+    print(f"[{mark}] {label}{(' - ' + detail) if detail else ''}")
+    return ok
+
+
+def _cmd_doctor(settings: Settings, args: argparse.Namespace) -> int:
+    results = [
+        _check("python >= 3.11", sys.version_info >= (3, 11), platform.python_version()),
+        _check(
+            "worker budget",
+            settings.resources.max_workers <= (os.cpu_count() or 1),
+            f"{settings.resources.max_workers} of {os.cpu_count()} logical CPUs",
+        ),
+    ]
+
+    dataset = settings.paths.dataset_root
+    if dataset is None:
+        results.append(
+            _check("dataset root configured", not args.require_dataset, "not set (BF_DATASET_ROOT)")
+        )
+    else:
+        exists = dataset.is_dir()
+        results.append(_check("dataset root exists", exists))
+        if exists:
+            results.append(_check("dataset root readable", os.access(dataset, os.R_OK | os.X_OK)))
+            writable = os.access(dataset, os.W_OK)
+            # Inside the lab container the dataset is mounted read-only; natively it is
+            # the owner's folder, so writability is reported, not failed.
+            _check(
+                "dataset mounted read-only",
+                not writable,
+                "read-only" if not writable else "writable (expected outside Docker)",
+            )
+
+    private = settings.paths.private_root
+    if private.is_dir():
+        mode = stat.S_IMODE(private.stat().st_mode)
+        results.append(_check("private root exists", True))
+        results.append(
+            _check(
+                "private root not readable by others", mode & 0o077 == 0, f"permissions {oct(mode)}"
+            )
+        )
+        results.append(_check("private root writable", os.access(private, os.W_OK)))
+    else:
+        results.append(
+            _check("private root exists", not args.require_private, "missing (created in phase 2)")
+        )
+
+    failed = results.count(False)
+    print(f"doctor: {len(results) - failed} passed, {failed} failed")
+    return 1 if failed else 0
+
+
+def _cmd_bench(_settings: Settings, args: argparse.Namespace) -> int:
+    from .bench import run_benchmark
+
+    result = run_benchmark(repeats=args.repeats, frames=args.frames)
+    print(json.dumps(result.as_dict(), indent=2))
+    return 0
+
+
+def _cmd_privacy_scan(settings: Settings, args: argparse.Namespace) -> int:
+    from .privacy import guard
+
+    repo = Path(args.repo).resolve()
+    return guard.run(guard.iter_tree(repo), repo, settings.paths.private_root)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="bharatface", description="BharatFace-1800 lab CLI")
+    parser.add_argument("--config", help="YAML config file (overrides BF_CONFIG)")
+    parser.add_argument("--log-level", default="INFO")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("info", help="show settings (paths redacted)").set_defaults(func=_cmd_info)
+
+    doctor = sub.add_parser("doctor", help="check the environment")
+    doctor.add_argument("--require-dataset", action="store_true")
+    doctor.add_argument("--require-private", action="store_true")
+    doctor.set_defaults(func=_cmd_doctor)
+
+    bench = sub.add_parser("bench-cpu", help="single-thread CPU benchmark")
+    bench.add_argument("--repeats", type=int, default=5)
+    bench.add_argument("--frames", type=int, default=200)
+    bench.set_defaults(func=_cmd_bench)
+
+    scan = sub.add_parser("privacy-scan", help="run the privacy guard over a folder")
+    scan.add_argument("--repo", default=".")
+    scan.set_defaults(func=_cmd_privacy_scan)
+
+    _add_data_commands(sub)
+    return parser
+
+
+def _add_data_commands(sub) -> None:
+    """Phase-2 commands. Imported lazily so ``info`` stays fast and dependency-light."""
+    from . import cli_data
+
+    sub.add_parser(
+        "init-private", help="create the private folder, its sub-folders and keys"
+    ).set_defaults(func=cli_data.cmd_init_private)
+
+    catalog = sub.add_parser("catalog", help="build or inspect the image catalogue")
+    catalog_sub = catalog.add_subparsers(dest="catalog_command", required=True)
+    build = catalog_sub.add_parser("build", help="scan the dataset and write the catalogue")
+    build.add_argument("--quiet", action="store_true", help="no progress on stderr")
+    build.set_defaults(func=cli_data.cmd_catalog_build)
+    catalog_sub.add_parser("status", help="summarise the catalogue on disk").set_defaults(
+        func=cli_data.cmd_catalog_status
+    )
+    catalog_sub.add_parser("check", help="integrity checks over the catalogue").set_defaults(
+        func=cli_data.cmd_catalog_check
+    )
+
+    inspect_cmd = sub.add_parser(
+        "inspect-folders", help="report on suspected-duplicate and unexplained folders"
+    )
+    inspect_cmd.add_argument("--out", help="also write the report as JSON to this path")
+    inspect_cmd.set_defaults(func=cli_data.cmd_inspect_folders)
+
+    split = sub.add_parser("split", help="assign identities to train/val/test")
+    split.add_argument("--dry-run", action="store_true", help="report without writing")
+    split.set_defaults(func=cli_data.cmd_split)
+
+    research = sub.add_parser("research-set", help="select the experiment subset")
+    research.add_argument("--max-punches", type=int, default=24)
+    research.set_defaults(func=cli_data.cmd_research_set)
+
+    sub.add_parser("qa-labels", help="load the reviewer sheets").set_defaults(
+        func=cli_data.cmd_qa_labels
+    )
+
+    export = sub.add_parser("export", help="copy aggregate files through the export gate")
+    export.add_argument("source")
+    export.add_argument("destination")
+    export.set_defaults(func=cli_data.cmd_export)
+
+    forget = sub.add_parser("forget", help="erase one identity's derived data")
+    forget.add_argument("--pid", help="pseudonymous id")
+    forget.add_argument("--employee-id", help="employee id (hashed immediately, never stored)")
+    forget.add_argument("--confirm", action="store_true", help="actually delete")
+    forget.set_defaults(func=cli_data.cmd_forget)
+
+    log = sub.add_parser("access-log", help="summarise or tail the private access log")
+    log.add_argument("--tail", type=int, help="print the last N entries instead")
+    log.set_defaults(func=cli_data.cmd_access_log)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        settings = load_settings(args.config)
+    except ConfigError as exc:
+        print(f"configuration error: {exc}", file=sys.stderr)
+        return 2
+    configure_logging(args.log_level, settings.paths.dataset_root, settings.paths.private_root)
+    try:
+        return int(args.func(settings, args))
+    except (OSError, ValueError) as exc:
+        # An OS error names the file it failed on, so the message is redacted
+        # with the same rules the logger uses before it reaches the terminal.
+        redactor = RedactingFilter(
+            redaction_pairs(settings.paths.dataset_root, settings.paths.private_root)
+        )
+        print(f"{type(exc).__name__}: {redactor.redact(str(exc))}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

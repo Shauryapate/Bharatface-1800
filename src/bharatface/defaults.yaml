@@ -10,6 +10,9 @@ paths:
   dataset_root: ""
   # Private working folder for crops, embeddings, runs and secrets.
   private_root: "~/bharatface-private"
+  # Model weights. Licensed files that must not be redistributed: kept out of
+  # the repository and mounted read-only into the lab container.
+  models_root: "~/bharatface-models"
 
 resources:
   # Owner decision (plan rev. 3): 4 GB and 3 workers until measured otherwise.

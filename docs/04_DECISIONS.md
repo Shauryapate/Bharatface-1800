@@ -17,6 +17,8 @@ this project (non-commercial research) and blocks any commercial reuse.
 | OFIQ (face image quality, ISO/IEC 29794-5 reference) | MIT for the code; bundled models have separate licence files | to check at build | stretch comparison for RQ3 |
 | LFW (public sanity dataset) | original licence no longer on the official site; terms unclear | unclear | user downloads it; nothing redistributed |
 | DigiFace-1M (synthetic faces) | "non-commercial research"; full text not read | research only | fallback public dataset |
+| ONNX Runtime 1.31.1 (added phase 3) | MIT | permissive | inference engine for SCRFD |
+| Astronaut photo, scikit-image v0.24.0 (added phase 3) | public domain (NASA photograph) | permissive | detector smoke tests only; never committed |
 
 Open licence items: EdgeFace weights, OFIQ bundled models, DigiFace-1M full
 text, and whichever local LLM is chosen later.
@@ -104,3 +106,18 @@ Decisions are revisited at each phase gate; changes are appended, not edited.
 | A46 | Split cut per batch on a keyed ordering, not drawn at random | Exact 50/20/30 per batch; reproducible; a new batch moves nobody | Random per-identity draw: proportions only in expectation |
 | A47 | Export gate checks any key containing a whole identity word; privacy guard also matches ids written as `<id>.0` | Both gaps found on real data in phase 2 | Exact key-name list; decimal-blind id regex |
 | A48 | An identity found in two folders is one identity with the batch key of its first folder in sorted order | One person must have exactly one split | Treating each folder as a separate identity |
+
+### Phase 3 additions (2026-11-11)
+
+| ID | Decision | Reason | Alternative rejected |
+|---|---|---|---|
+| A49 | SCRFD post-processing (anchor decoding, NMS, letterbox) implemented in NumPy, following the reference code; no `insightface` package | ~100 testable lines instead of a package with a compiler toolchain and many dependencies | `pip install insightface` |
+| A50 | SCRFD at 640×640 input, score ≥ 0.5, NMS 0.4 (reference defaults); YuNet score ≥ 0.5, NMS 0.3 | Standard settings, comparable with published results and with the discovery run; YuNet's threshold is set low so later studies can raise it, never lower it | Tuning detector settings on this data before any study |
+| A51 | The probe face is the largest box; the second face's relative size and score are recorded | Plan definition; finding E5 (second faces in punch photos) is then measurable in phase 6 | Highest score; most central face |
+| A52 | Padded retry: a black border of 0.5 × the longest side, only when the first pass finds nothing | Finding D1: tight registration crops; black adds no fake texture; one retry keeps cost bounded | Always padding (doubles cost for punches); replicate border |
+| A53 | Crops stored lossless as PNG at `crops/<pid>/<image_id>_<detector>.png`, owner-only | Lossless keeps embeddings exact; per-identity folders make `forget` a folder removal | JPEG (lossy re-encoding); one big array (erasure needs a rewrite) |
+| A54 | YuNet runs with crops on stage 3a (research set), not on 3b | RQ2 and the permissive YuNet+SFace pipeline run on the research set; 3b serves enrolment history | YuNet everywhere (cost and disk for no study) |
+| A55 | Chunked checkpointing (200 images), frozen in `meta.json`; workers started with `spawn` | Survives a closed laptop; forking a process holding pyarrow threads can deadlock | Per-image checkpoint files; `fork` |
+| A56 | Weights live outside the repository in `~/bharatface-models`, pinned by SHA-256 to independently published values where they exist, mounted read-only; only the `fetch` service has network and write access to them, and it sees no private data | Reproducibility and tamper-evidence; licences forbid redistribution | Weights in the image or repository; trust on first use |
+| A57 | ONNX Runtime telemetry switched off: `ORT_DISABLE_TELEMETRY=1` set before import (code and image) plus `disable_telemetry_events()` | Project policy: nothing is sent anywhere. The 3a log showed that the call alone acts too late: runtime start-up still tried to persist a device ID | Relying on the container's lack of network alone; the call alone (insufficient, measured) |
+| A58 | Phase 3 records pose covariates from landmarks (eye distance, roll, yaw proxy, face area, alignment residual); pixel-based quality measures wait for phase 8, computed from the lossless crops | Landmark geometry is free at detection time; pixel features belong to the quality study's design | Computing blur/brightness now |

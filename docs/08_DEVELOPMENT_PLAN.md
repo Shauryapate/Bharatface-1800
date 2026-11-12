@@ -10,12 +10,15 @@ deployment requirements. Approved by the owner on 2026-11-11.
 | 0 Planning | done | this file |
 | 1 Environment & foundation | **done** | `phases/PHASE_01_FOUNDATION.md` |
 | 2 Data layer | **done** (3 owner decisions pending, none blocking) | `phases/PHASE_02_DATA_LAYER.md` |
-| 3 Face alignment | next — awaits owner approval | — |
-| 4 – 17 | planned | — |
+| 3 Face alignment | **done** (D-013 pending, not blocking) | `phases/PHASE_03_FACE_ALIGNMENT.md` |
+| 4 Embeddings, metrics & pretrained benchmark | next — awaits owner approval | — |
+| 5 – 17 | planned | — |
 
 Measured numbers that supersede estimates below: research set **21,791**
 images (estimate ~21,800); **1,797** identities (1,800 folders); split
-900 / 357 / 540.
+900 / 357 / 540. Alignment: **52,865** images in ≈ 2 h 20 min at 3 workers
+(estimate ~25 h); 1,768 of 1,794 registrations and 51,070 of 51,071 punches
+yield a face.
 
 Revisions 1 and 2 (same day) are superseded. `05_ROADMAP.md` is kept for
 history only.

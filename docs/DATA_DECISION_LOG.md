@@ -182,3 +182,44 @@ column.
 **Decision:** counted and skipped. The remaining 117 rows cover 108 identities,
 all 108 matched to the catalogue. Free-text comments are reduced to a category
 and never stored.
+
+---
+
+## D-013 — 26 people have no detectable face in their only registration photo
+
+**Date:** 2026-11-12 · **Decided by:** automatic rule, **owner decision pending**
+**Evidence:** phase-3 alignment of all 52,865 usable images. 26 of the 1,794
+registration photos give no SCRFD face even with the padded retry (1 of the
+51,071 punch photos does the same). Each of these 26 identities has only one
+registration photo, so **26 identities have no aligned registration**. The
+secondary detector (YuNet) does find a face in 13 of the 26. Counts from an
+aggregate-only audit; no image was opened by the assistant.
+
+**Decision (automatic, until the owner decides):** nothing is excluded or
+replaced. The images keep status `no_face` in `detections.parquet`. Studies that
+need a registration template (phase 4 onward) use the **1,768 identities with an
+aligned registration** and report the 26 (plus the 3 identities that have no
+registration photo at all, D-010/phase 2) as "not enrollable" rather than
+silently dropping them. Options for the owner, with phase 4 numbers to inform
+them: (a) use the YuNet crop where SCRFD failed (13 identities); (b) enrol those
+people from an early punch photo instead; (c) keep them out of enrolment and
+count them as enrolment failures, which is what a deployed system would face.
+
+---
+
+## D-014 — Unusual alignments are kept and flagged, not removed
+
+**Date:** 2026-11-12 · **Decided by:** automatic rule
+**Evidence:** of 52,838 aligned images, 422 (398 punch, 24 registration) carry
+at least one geometry flag: eye distance under 20 px (241), roll over 30° (77;
+9 over 90°, i.e. upside-down or a mis-detection), yaw proxy over 0.5 (177), or
+alignment residual over 8 px (152). 7,561 images contain more than one face; in
+612 punch photos the second face is more than half the size of the largest, in
+131 more than 80 %. On the 21,791 images where both detectors ran, they chose a
+different face (box IoU < 0.5) in 116.
+
+**Decision:** every row stays, with its measurements. The largest face is the
+probe (plan rule); no image is removed for geometry alone. These counts are the
+input to the noise audit (phase 6) and the quality study (phase 8), where a
+human reviewer sees the flagged images in the secure interface and decides. A
+threshold chosen now, before anyone has looked, would be a guess.

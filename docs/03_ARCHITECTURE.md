@@ -31,6 +31,11 @@ BharatFace-1800/            public: code, docs, configs, public-data results
 ├── tests/
 └── docs/
 
+~/bharatface-models/        model weights, SHA-256 pinned, mounted read-only (700)
+├── det_10g.onnx            SCRFD-10G (buffalo_l), research-only licence
+├── face_detection_yunet_2023mar.onnx   YuNet, MIT
+└── testdata/astronaut.png  public-domain smoke-test photo
+
 ~/bharatface-private/       private: never in git, never synced (700)
 ├── catalog.parquet         one row per image: pid (never employee id), rel_path (A41)
 ├── identities.parquet      one row per identity                       (phase 2)
@@ -38,7 +43,9 @@ BharatFace-1800/            public: code, docs, configs, public-data results
 ├── research_set.parquet    experiment subset                          (phase 2)
 ├── qa_labels.parquet       reviewer labels as categories, no text     (phase 2)
 ├── folder_status.yaml      owner overrides of folder status (optional)
-├── crops/                  aligned 112×112 faces
+├── alignment/3a|3b/        part-NNNNN.parquet per finished chunk + meta.json (phase 3)
+├── detections.parquet      all alignment results merged (phase 3)
+├── crops/<pid>/            <image_id>_scrfd.png, <image_id>_yunet.png: aligned 112×112, lossless
 ├── embeddings/<model>/     float16 arrays + index
 ├── protocols/              frozen pair lists
 ├── runs/                   experiment outputs

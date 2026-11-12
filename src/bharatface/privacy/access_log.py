@@ -20,6 +20,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ..errors import BharatFaceError
+
 LOG_FILE = "access.log"
 
 # Values that must never appear in a log line, whatever a caller passes.
@@ -27,7 +29,7 @@ FORBIDDEN_KEYS = {"pid", "pids", "employee_id", "employee_ids", "path", "paths",
 ID_LIKE = re.compile(r"(?<!\d)\d{4,12}(?!\d)")
 
 
-class AccessLogError(RuntimeError):
+class AccessLogError(BharatFaceError):
     pass
 
 

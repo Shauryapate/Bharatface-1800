@@ -37,6 +37,14 @@ embeddings/
 .env.local
 *.local
 
+# --- source folders whose names collide with the rules above ---
+# A bare "data/" or "private/" matches at any depth, which silently excluded
+# these three code folders (found in phase 3). They hold source code only;
+# the private data itself lives outside the repository (~/bharatface-private).
+!src/bharatface/data/
+!frontend/src/data/
+!backend/bharatface_api/routers/private/
+
 # --- tooling ---
 .venv/
 __pycache__/

@@ -1,6 +1,6 @@
 # 07 — Status
 
-Updated 2026-11-11 (phases 1 and 2 complete; phase 3 awaits approval).
+Updated 2026-11-12 (phases 1–3 complete; phase 4 awaits approval).
 
 ## Done
 
@@ -36,6 +36,14 @@ Updated 2026-11-11 (phases 1 and 2 complete; phase 3 awaits approval).
 | 7 defects found on real data and fixed with regression tests; 206 Python + 26 frontend tests pass, 94 % coverage | `PHASE_02_DATA_LAYER.md` §6–7 |
 | `DATA_DECISION_LOG.md` created (D-001 … D-012) | `docs/DATA_DECISION_LOG.md` |
 | **Phase 2 complete** | `docs/phases/PHASE_02_DATA_LAYER.md` |
+| Phase 3 code: model registry with pinned hashes, SCRFD (NumPy decoding) and YuNet, padded retry, Umeyama alignment, resumable spawned-worker job, crop store, integrity check, CLI | `docs/phases/PHASE_03_FACE_ALIGNMENT.md` §4 |
+| Weights installed and verified: SCRFD-10G imported locally (no download), YuNet and the public-domain test photo checked against hashes published by their sources | `PHASE_03_FACE_ALIGNMENT.md` §4.1 |
+| **All 52,865 usable images aligned once**: 3a 21,791 + 3b 31,074, ≈ 2 h 20 min (plan estimate ~25 h), 0 errors, ≤ 385 MB per worker; resume exercised on real data | `PHASE_03_FACE_ALIGNMENT.md` §6.2 |
+| Faces found: punches 51,070 / 51,071; registrations 1,768 / 1,794 (95.5 % only thanks to padding) | `PHASE_03_FACE_ALIGNMENT.md` §6.3 |
+| `align check` 0 problems; 74,616 crops, all owner-only | `PHASE_03_FACE_ALIGNMENT.md` §6.6 |
+| 7 defects fixed, incl. `.gitignore` hiding 17 source files (the phase-2 data layer) and a CLI error path that bypassed redaction; 291 Python (85 new) + 26 frontend tests pass, 93 % coverage | `PHASE_03_FACE_ALIGNMENT.md` §6.1, §7 |
+| `DATA_DECISION_LOG.md` D-013 (26 people without a detectable registration face), D-014 (unusual alignments kept and flagged) | `docs/DATA_DECISION_LOG.md` |
+| **Phase 3 complete** | `docs/phases/PHASE_03_FACE_ALIGNMENT.md` |
 
 ## In progress
 
@@ -47,7 +55,7 @@ Updated 2026-11-11 (phases 1 and 2 complete; phase 3 awaits approval).
 
 | Item | Waiting for |
 |---|---|
-| Phase 3 (face alignment) | the owner's go-ahead; it will also ask before downloading model weights |
+| Phase 4 (embeddings, metrics, pretrained benchmark) | the owner's go-ahead; it will also ask before downloading any model weights |
 | `sudo loginctl enable-linger $USER` (optional, plan §3 step 7) | only needed if the rootless daemon must run without a login session; not required so far |
 
 ## Blocked
@@ -66,8 +74,13 @@ Updated 2026-11-11 (phases 1 and 2 complete; phase 3 awaits approval).
 3. Confirm the automatic decisions in `DATA_DECISION_LOG.md`.
 4. Optional: tighten `~/bharatface-private/discovery` (created in phase 0,
    currently group-readable inside the `700` root).
+5. D-013: what to do about the 26 people with no detectable registration face
+   (decide after phase 4; YuNet finds 13 of them).
+6. Confirm D-014 (unusual alignments kept and flagged for the phase-6 review).
+7. `frontend/.env.demo` / `.env.private` are excluded in your local Git
+   settings; a fresh clone needs them (no secrets in them).
 
-Details: `PHASE_02_DATA_LAYER.md` §9.
+Details: `PHASE_02_DATA_LAYER.md` §9, `PHASE_03_FACE_ALIGNMENT.md` §9.
 
 ## Open technical items
 
@@ -75,7 +88,8 @@ Details: `PHASE_02_DATA_LAYER.md` §9.
 - Public-data check is optional; any dataset needs a licence review and owner approval before download.
 - Recognition-only speed per model on this CPU: unknown until phase P2. The
   phase-1 benchmark measures one worker's arithmetic, not detector or model speed.
-- Alignment time at 3 workers is unmeasured; plan estimates (~10 h research set, ~15 h remainder) are scaled from a 5-worker run.
+- Alignment time measured (phase 3): 63 min + 74 min at 3 workers; the ~10 h / ~15 h estimates are superseded.
+- SCRFD is licensed for non-commercial research only; production needs another detector or a licence (YuNet, MIT, agrees on 99.4–99.9 %).
 - Study order changed: RQ5 (noise audit) runs before RQ1–RQ4, as the roadmap already has it in P4.
 - PunchGuard-AI shares the registration-folder error and is broken by the 2026-11-11 folder renames; fixed later as a separate task (Q-G).
 - Status of `employee_images_batch_5` and `segregation_face_images (2)`: inspection done (phase 2); owner decision pending.

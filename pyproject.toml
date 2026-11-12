@@ -15,6 +15,7 @@ dependencies = [
   "pyyaml>=6.0",
   "opencv-python-headless>=4.9",
   "pyarrow>=16",
+  "onnxruntime>=1.17",
   "pydantic>=2.6",
   "fastapi>=0.110",
   "uvicorn>=0.29",
@@ -31,6 +32,7 @@ where = ["src", "backend"]
 
 [tool.setuptools.package-data]
 bharatface = ["defaults.yaml"]
+"bharatface.vision" = ["models.yaml"]
 
 [tool.ruff]
 line-length = 100
@@ -53,3 +55,7 @@ addopts = "-q"
 
 [tool.coverage.run]
 source = ["bharatface", "bharatface_api"]
+# The alignment job runs in spawned worker processes; measure them too.
+concurrency = ["multiprocessing", "thread"]
+parallel = true
+sigterm = true

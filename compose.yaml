@@ -68,6 +68,7 @@ services:
       BF_PRIVATE_ROOT: /data/private
       BF_MAX_WORKERS: ${BF_LAB_WORKERS:-3}
       BF_MEMORY_LIMIT_GB: ${BF_LAB_MEMORY_GB:-4}
+      BF_MODELS_ROOT: /data/models
     volumes:
       - type: bind
         source: ${BF_DATASET_HOST:?set BF_DATASET_HOST (see .env.example)}
@@ -76,9 +77,58 @@ services:
       - type: bind
         source: ${BF_PRIVATE_HOST:?set BF_PRIVATE_HOST (see .env.example)}
         target: /data/private
+      # Model weights, read-only: a job can use a model but never alter one.
+      - type: bind
+        source: ${BF_MODELS_HOST:?set BF_MODELS_HOST (see .env.example)}
+        target: /data/models
+        read_only: true
     cpus: ${BF_LAB_WORKERS:-3}
     mem_limit: ${BF_LAB_MEMORY_GB:-4}g
     memswap_limit: ${BF_LAB_MEMORY_GB:-4}g
+
+  # The ONLY service with both network access and a writable models folder.
+  # It sees no dataset and no private folder, so nothing private can leave.
+  # Imports locally available weights (read-only) and downloads the rest,
+  # verifying every file against the SHA-256 pinned in models.yaml.
+  fetch:
+    <<: *python
+    profiles: [tools]
+    environment:
+      BF_MODELS_ROOT: /data/models
+    volumes:
+      - { type: bind, source: "${BF_MODELS_HOST:?set BF_MODELS_HOST}", target: /data/models }
+      - type: bind
+        source: ${BF_INSIGHTFACE_HOST:?set BF_INSIGHTFACE_HOST}
+        target: /import
+        read_only: true
+    command: ["bharatface", "models", "fetch", "--import-root", "/import"]
+
+  # Tests that need real model weights (detector smoke tests on a public-domain
+  # photo). No network, no dataset, no private folder.
+  test-vision:
+    image: bharatface-python-test:dev
+    build:
+      context: .
+      dockerfile: docker/python.Dockerfile
+      target: test
+    <<: *hardening
+    profiles: [tools]
+    network_mode: none
+    working_dir: /workspace
+    environment:
+      HOME: /tmp
+      PYTHONPATH: /workspace/src:/workspace/backend
+      BF_MODELS_ROOT: /data/models
+    volumes:
+      - { type: bind, source: ., target: /workspace, read_only: true }
+      - type: bind
+        source: ${BF_MODELS_HOST:?set BF_MODELS_HOST}
+        target: /data/models
+        read_only: true
+    command: ["pytest", "-p", "no:cacheprovider", "-o", "addopts=", "-q", "tests/test_vision_models.py"]
+    cpus: 2
+    mem_limit: 2g
+    memswap_limit: 2g
 
   # Same limits as lab, no mounts: used for the Docker-vs-native benchmark.
   bench:

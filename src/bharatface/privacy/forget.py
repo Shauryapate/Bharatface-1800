@@ -37,7 +37,11 @@ PID_TABLES: tuple[tuple[str, str], ...] = (
     ("splits.parquet", "pid"),
     ("research_set.parquet", "pid"),
     ("qa_labels.parquet", "pid"),
+    ("detections.parquet", "pid"),  # phase 3
 )
+
+# Chunked result files (phase 3): every part file of every alignment stage.
+PID_TABLE_GLOBS: tuple[tuple[str, str], ...] = (("alignment/*/part-*.parquet", "pid"),)
 
 # Directories whose per-identity contents are removed, when they exist.
 PID_DIRECTORIES: tuple[str, ...] = ("crops", "embeddings", "gallery", "protocols", "review")
@@ -109,6 +113,13 @@ def forget(private_root: Path, pid: str, *, confirm: bool = False) -> ForgetResu
             removed = _filter_table(path, column, pid, confirm)
             if removed:
                 result.rows_removed[name] = removed
+
+    for pattern, column in PID_TABLE_GLOBS:
+        removed_total = 0
+        for path in sorted(private_root.glob(pattern)):
+            removed_total += _filter_table(path, column, pid, confirm)
+        if removed_total:
+            result.rows_removed[pattern] = removed_total
 
     for directory in PID_DIRECTORIES:
         target = (private_root / directory / pid).resolve()

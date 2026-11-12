@@ -22,6 +22,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import ConfigError, Settings, load_settings
+from .errors import BharatFaceError
 from .logs import RedactingFilter, configure_logging, redaction_pairs
 
 
@@ -190,6 +191,48 @@ def _add_data_commands(sub) -> None:
     log.add_argument("--tail", type=int, help="print the last N entries instead")
     log.set_defaults(func=cli_data.cmd_access_log)
 
+    _add_vision_commands(sub)
+
+
+def _add_vision_commands(sub) -> None:
+    """Phase-3 commands: model weights and face alignment."""
+    from . import cli_vision
+    from .vision.alignment import DEFAULT_CHUNK_SIZE, STAGES
+
+    models = sub.add_parser("models", help="list, fetch or verify model weights")
+    models_sub = models.add_subparsers(dest="models_command", required=True)
+    models_sub.add_parser("list", help="manifest with verification status").set_defaults(
+        func=cli_vision.cmd_models_list
+    )
+    fetch = models_sub.add_parser("fetch", help="import local copies, download the rest")
+    fetch.add_argument("--import-root", help="folder holding locally available weights")
+    fetch.set_defaults(func=cli_vision.cmd_models_fetch)
+    models_sub.add_parser(
+        "verify", help="check every file against its pinned SHA-256"
+    ).set_defaults(func=cli_vision.cmd_models_verify)
+
+    align = sub.add_parser("align", help="detect and align faces (phase 3)")
+    align_sub = align.add_subparsers(dest="align_command", required=True)
+    run = align_sub.add_parser("run", help="process every unfinished chunk of a stage")
+    run.add_argument("--stage", choices=STAGES, required=True)
+    run.add_argument("--workers", type=int, help="default: resources.max_workers")
+    run.add_argument("--chunk-size", type=int, default=DEFAULT_CHUNK_SIZE)
+    run.add_argument("--max-chunks", type=int, help="stop after this many chunks (resumable)")
+    run.add_argument(
+        "--yunet",
+        choices=("crops", "detect", "off"),
+        help="comparison detector: default 'crops' for 3a, 'off' for 3b",
+    )
+    run.add_argument("--quiet", action="store_true", help="no progress on stderr")
+    run.set_defaults(func=cli_vision.cmd_align_run)
+
+    status = align_sub.add_parser("status", help="progress and aggregate results")
+    status.add_argument("--stage", choices=STAGES)
+    status.set_defaults(func=cli_vision.cmd_align_status)
+    align_sub.add_parser("check", help="integrity of results and crops").set_defaults(
+        func=cli_vision.cmd_align_check
+    )
+
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
@@ -201,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging(args.log_level, settings.paths.dataset_root, settings.paths.private_root)
     try:
         return int(args.func(settings, args))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, BharatFaceError) as exc:
         # An OS error names the file it failed on, so the message is redacted
         # with the same rules the logger uses before it reaches the terminal.
         redactor = RedactingFilter(

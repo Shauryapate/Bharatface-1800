@@ -22,6 +22,7 @@ import yaml
 ENV_OVERRIDES: dict[str, tuple[str, ...]] = {
     "BF_DATASET_ROOT": ("paths", "dataset_root"),
     "BF_PRIVATE_ROOT": ("paths", "private_root"),
+    "BF_MODELS_ROOT": ("paths", "models_root"),
     "BF_MAX_WORKERS": ("resources", "max_workers"),
     "BF_MEMORY_LIMIT_GB": ("resources", "memory_limit_gb"),
     "BF_API_HOST": ("api", "host"),
@@ -37,6 +38,7 @@ class ConfigError(ValueError):
 class Paths:
     dataset_root: Path | None
     private_root: Path
+    models_root: Path
 
 
 @dataclass(frozen=True)
@@ -140,6 +142,7 @@ def load_settings(
     paths = tree.get("paths") or {}
     dataset_raw = str(paths.get("dataset_root") or "").strip()
     private_raw = str(paths.get("private_root") or "").strip()
+    models_raw = str(paths.get("models_root") or "~/bharatface-models").strip()
     if not private_raw:
         raise ConfigError("paths.private_root must be set")
 
@@ -166,6 +169,7 @@ def load_settings(
         paths=Paths(
             dataset_root=Path(dataset_raw).expanduser() if dataset_raw else None,
             private_root=Path(private_raw).expanduser(),
+            models_root=Path(models_raw).expanduser(),
         ),
         resources=resources_,
         api=_server(tree, "api"),

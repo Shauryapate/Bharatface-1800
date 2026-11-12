@@ -5,11 +5,14 @@ SHELL := /bin/bash
 export DOCKER_CONTEXT ?= rootless
 export BF_DATASET_HOST ?= $(HOME)/Downloads/payroll punch images segregation
 export BF_PRIVATE_HOST ?= $(HOME)/bharatface-private
+export BF_MODELS_HOST ?= $(HOME)/bharatface-models
+# Where locally available InsightFace weights already live (buffalo_l pack).
+export BF_INSIGHTFACE_HOST ?= $(HOME)/.insightface/models
 COMPOSE := docker compose
 CMD ?= doctor
 
 .PHONY: help venv lint-native test-native privacy docker-check build test test-py test-web \
-        lab app demo down bench web-lock private-root
+        lab app demo down bench web-lock private-root models-root models test-vision
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -41,7 +44,7 @@ test-py:
 test-web:
 	$(COMPOSE) run --rm web-check
 
-lab: private-root ## run a CLI command on private data: make lab CMD="doctor --require-dataset"
+lab: private-root models-root ## run a CLI command on private data: make lab CMD="doctor --require-dataset"
 	$(COMPOSE) run --rm lab bharatface $(CMD)
 
 app: ## private app: API on 127.0.0.1:8000, UI on 127.0.0.1:5173
@@ -53,12 +56,21 @@ demo: ## demo app (synthetic): API on 127.0.0.1:8001, UI on 127.0.0.1:5174
 down: ## stop everything
 	$(COMPOSE) --profile tools --profile lab --profile demo down --remove-orphans
 
+models: models-root ## import/download detector weights and verify their SHA-256
+	$(COMPOSE) --profile tools run --rm fetch
+
+test-vision: ## detector smoke tests with the real weights (no network, no data)
+	$(COMPOSE) --profile tools run --rm test-vision
+
 bench: ## CPU benchmark: native, then Docker with lab limits
 	.venv/bin/bharatface bench-cpu
 	$(COMPOSE) run --rm bench
 
 web-lock: ## create/refresh frontend/package-lock.json
 	$(COMPOSE) run --rm web-lock
+
+models-root: ## create the models folder with owner-only permissions
+	@mkdir -p "$(BF_MODELS_HOST)" && chmod 700 "$(BF_MODELS_HOST)"
 
 private-root: ## create the private folder with owner-only permissions
 	@mkdir -p "$(BF_PRIVATE_HOST)" && chmod 700 "$(BF_PRIVATE_HOST)"

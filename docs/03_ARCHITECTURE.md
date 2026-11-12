@@ -34,6 +34,8 @@ BharatFace-1800/            public: code, docs, configs, public-data results
 ~/bharatface-models/        model weights, SHA-256 pinned, mounted read-only (700)
 ├── det_10g.onnx            SCRFD-10G (buffalo_l), research-only licence
 ├── face_detection_yunet_2023mar.onnx   YuNet, MIT
+├── w600k_r50.onnx          ArcFace R50 (buffalo_l), research-only licence      (phase 4)
+├── face_recognition_sface_2021dec.onnx   SFace, Apache 2.0                    (phase 4)
 └── testdata/astronaut.png  public-domain smoke-test photo
 
 ~/bharatface-private/       private: never in git, never synced (700)
@@ -46,9 +48,9 @@ BharatFace-1800/            public: code, docs, configs, public-data results
 ├── alignment/3a|3b/        part-NNNNN.parquet per finished chunk + meta.json (phase 3)
 ├── detections.parquet      all alignment results merged (phase 3)
 ├── crops/<pid>/            <image_id>_scrfd.png, <image_id>_yunet.png: aligned 112×112, lossless
-├── embeddings/<model>/     float16 arrays + index
-├── protocols/              frozen pair lists
-├── runs/                   experiment outputs
+├── embeddings/<model>__<crops>/   vectors.npy (float16) + index.parquet + meta.json (phase 4)
+├── protocols/<split>/      P1/P2/P3.parquet + meta.json with content hashes   (phase 4; no test)
+├── runs/                   experiment outputs; benchmark-<split>-<time>/metrics.json, report.md
 ├── gallery/                enrolled templates
 ├── review/                 owner's review decisions (phase 6)
 ├── volunteers/             consented personal/family test data, kept apart
@@ -72,9 +74,9 @@ crops/ (112×112) + detection metadata
    │
    │  vision.embed        one pass per model, crops only
    ▼
-embeddings/<model>/*.npy
+embeddings/<model>__<crops>/vectors.npy
    │
-   │  protocols           P1–P5 pair lists (raw and clean)
+   │  protocols           P1–P5 image lists (raw and clean), frozen by hash
    ▼
 metrics + bootstrap ──► runs/<experiment>/metrics.json, figures
    │
@@ -92,6 +94,7 @@ public report (tables, curves)
 | `Detector` | `detect(image) -> boxes, landmarks, score`. SCRFD and YuNet behind the same call. |
 | `Protocol` | builds a frozen pair list from the catalogue and a split. |
 | `Scorer` | `score(pairs, embeddings) -> similarities`. Baseline cosine; learned scorers from RQ6 plug in here. |
+| `VerificationData` (phase 4) | genuine/impostor scores + the identities each belongs to; `summary(weights)` gives EER and FNMR@FMR for any bootstrap replicate |
 | `QualityModel` | `quality(image or features) -> float`. |
 
 ## Privacy controls built into the code
@@ -111,7 +114,7 @@ public report (tables, curves)
 |---|---|---|
 | Catalogue + split | seconds | once |
 | Detect + align, all 52,881 images | about 25 hours at 3 workers *(estimate scaled from a 5-worker run; measured in phase 3)*, resumable, research set first | once |
-| Embed crops, per model | *unknown until measured in phase 2* | once per model |
+| Embed crops, per model | measured in phase 4 on the research set (see `PHASE_04`) | once per model |
 | Pair lists, metrics, bootstrap | minutes | per experiment |
 | Train heads on frozen embeddings | seconds to minutes | per experiment |
 

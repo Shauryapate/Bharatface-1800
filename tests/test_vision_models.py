@@ -180,3 +180,71 @@ def test_runtime_start_up_writes_no_telemetry_identity(tmp_path):
     assert done.returncode == 0, done.stderr[-500:]
     assert "telemetry" not in done.stderr.lower()
     assert not any(home.iterdir()), "nothing written to the home folder"
+
+
+# --------------------------------------------------------------------- recognition (phase 4)
+
+ARCFACE = _verified("arcface_r50")
+SFACE_PATH = _verified("sface_2021dec")
+needs_recognizers = pytest.mark.skipif(
+    SCRFD is None or PHOTO is None or ARCFACE is None or SFACE_PATH is None,
+    reason="weights not installed",
+)
+
+
+@pytest.fixture(scope="module")
+def variants(scrfd, photo):
+    """Aligned crops: original, mirrored, low-resolution, darkened; noise; misaligned."""
+
+    def crop_of(image):
+        return A.align(image, scrfd.detect(image)[0].landmarks)
+
+    crop = crop_of(photo)
+    low = cv2.resize(cv2.resize(photo, (128, 128)), (512, 512))
+    noise = np.random.default_rng(0).integers(0, 255, (112, 112, 3), dtype=np.uint8)
+    return np.stack(
+        [
+            crop,
+            crop_of(cv2.flip(photo, 1)),
+            crop_of(low),
+            crop_of(np.clip(photo * 0.5, 0, 255).astype(np.uint8)),
+            noise,
+            np.roll(crop, 30, axis=1),
+        ]
+    )
+
+
+@needs_recognizers
+@pytest.mark.parametrize("name", ["arcface_r50", "sface"])
+def test_recogniser_separates_the_same_face_from_noise(name, variants):
+    """Measured on this photo: same face 0.69-0.98, noise 0.03 / -0.17. Bounds keep margin."""
+    from bharatface.vision.embed import RECOGNIZERS, load
+
+    path = ARCFACE if name == "arcface_r50" else SFACE_PATH
+    model = load(name, path)
+    vectors = model.embed(variants)
+    assert vectors.shape == (6, RECOGNIZERS[name].dim)
+    assert np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-5)
+    sim = vectors @ vectors[0]
+    assert (sim[1:4] > 0.55).all(), sim  # mirrored, low-resolution, darkened
+    assert sim[4] < 0.25, sim  # noise
+    assert np.array_equal(model.embed(variants[:1]), vectors[:1])  # deterministic
+
+
+@needs_recognizers
+def test_arcface_depends_on_alignment(variants):
+    """A 30-pixel shift of the aligned crop destroys the match (measured 0.14)."""
+    from bharatface.vision.embed import load
+
+    vectors = load("arcface_r50", ARCFACE).embed(variants)
+    assert vectors[5] @ vectors[0] < 0.5
+
+
+@needs_recognizers
+def test_arcface_batches_match_single_images(variants):
+    from bharatface.vision.embed import ArcFaceOnnx
+
+    model = ArcFaceOnnx(ARCFACE, batch_size=4)
+    together = model.embed(variants)
+    alone = np.concatenate([model.embed(variants[i : i + 1]) for i in range(len(variants))])
+    assert np.abs(together - alone).max() < 1e-4

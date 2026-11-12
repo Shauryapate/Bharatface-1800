@@ -40,8 +40,13 @@ PID_TABLES: tuple[tuple[str, str], ...] = (
     ("detections.parquet", "pid"),  # phase 3
 )
 
-# Chunked result files (phase 3): every part file of every alignment stage.
-PID_TABLE_GLOBS: tuple[tuple[str, str], ...] = (("alignment/*/part-*.parquet", "pid"),)
+# Chunked result files (phase 3) and frozen protocol lists (phase 4). A
+# protocol list rewritten here no longer matches its frozen hash, so the
+# benchmark refuses it until the lists are deliberately rebuilt.
+PID_TABLE_GLOBS: tuple[tuple[str, str], ...] = (
+    ("alignment/*/part-*.parquet", "pid"),
+    ("protocols/*/P*.parquet", "pid"),
+)
 
 # Directories whose per-identity contents are removed, when they exist.
 PID_DIRECTORIES: tuple[str, ...] = ("crops", "embeddings", "gallery", "protocols", "review")
@@ -120,6 +125,19 @@ def forget(private_root: Path, pid: str, *, confirm: bool = False) -> ForgetResu
             removed_total += _filter_table(path, column, pid, confirm)
         if removed_total:
             result.rows_removed[pattern] = removed_total
+
+    # Embedding stores (phase 4): one array per pipeline, rewritten without the
+    # person's rows; an unfinished run of a pipeline is dropped entirely.
+    from ..store import embeddings as embedding_store
+
+    store_rows = store_parts = 0
+    for directory in embedding_store.list_stores(private_root):
+        rows, parts = embedding_store.forget_pid(directory, pid, confirm=confirm)
+        store_rows += rows
+        store_parts += parts
+    if store_rows:
+        result.rows_removed["embeddings/*/vectors.npy"] = store_rows
+    result.files_removed += store_parts
 
     for directory in PID_DIRECTORIES:
         target = (private_root / directory / pid).resolve()

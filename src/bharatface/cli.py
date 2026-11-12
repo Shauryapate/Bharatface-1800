@@ -192,6 +192,50 @@ def _add_data_commands(sub) -> None:
     log.set_defaults(func=cli_data.cmd_access_log)
 
     _add_vision_commands(sub)
+    _add_eval_commands(sub)
+
+
+def _add_eval_commands(sub) -> None:
+    """Phase-4 commands: embeddings, protocols and the pretrained benchmark."""
+    from . import benchmark, cli_eval
+    from .metrics import bootstrap
+    from .protocols.build import ALLOWED_SPLITS
+    from .vision.embed import RECOGNIZERS
+    from .vision.embedding import CROP_SOURCES, DEFAULT_CHUNK_SIZE, SCOPES
+
+    embed = sub.add_parser("embed", help="compute face embeddings from aligned crops (phase 4)")
+    embed_sub = embed.add_subparsers(dest="embed_command", required=True)
+    run = embed_sub.add_parser("run", help="embed every unfinished chunk of one pipeline")
+    run.add_argument("--model", choices=sorted(RECOGNIZERS), required=True)
+    run.add_argument("--crops", choices=CROP_SOURCES, default="scrfd")
+    run.add_argument("--scope", choices=SCOPES, default="research")
+    run.add_argument("--workers", type=int, help="default: resources.max_workers")
+    run.add_argument("--chunk-size", type=int, default=DEFAULT_CHUNK_SIZE)
+    run.add_argument("--max-chunks", type=int, help="stop after this many chunks (resumable)")
+    run.add_argument("--quiet", action="store_true", help="no progress on stderr")
+    run.set_defaults(func=cli_eval.cmd_embed_run)
+    embed_sub.add_parser("status", help="stores and unfinished runs").set_defaults(
+        func=cli_eval.cmd_embed_status
+    )
+
+    proto = sub.add_parser("protocols", help="build or show the frozen P1-P3 lists")
+    proto_sub = proto.add_subparsers(dest="protocols_command", required=True)
+    build = proto_sub.add_parser("build", help="freeze P1-P3 for a split (test is refused)")
+    build.add_argument("--split", default="val", help=f"one of {', '.join(ALLOWED_SPLITS)}")
+    build.set_defaults(func=cli_eval.cmd_protocols_build)
+    proto_sub.add_parser("status", help="frozen lists, counts and hashes").set_defaults(
+        func=cli_eval.cmd_protocols_status
+    )
+
+    bench = sub.add_parser("benchmark", help="pretrained benchmark with identity bootstrap")
+    bench_sub = bench.add_subparsers(dest="benchmark_command", required=True)
+    brun = bench_sub.add_parser("run", help="score pipelines on a split's protocols")
+    brun.add_argument("--split", default="val", help=f"one of {', '.join(ALLOWED_SPLITS)}")
+    brun.add_argument("--pipelines", default=",".join(benchmark.DEFAULT_PIPELINES))
+    brun.add_argument("--bootstrap", type=int, default=bootstrap.DEFAULT_REPLICATES)
+    brun.add_argument("--seed", type=int, default=bootstrap.DEFAULT_SEED)
+    brun.add_argument("--quiet", action="store_true", help="no progress on stderr")
+    brun.set_defaults(func=cli_eval.cmd_benchmark_run)
 
 
 def _add_vision_commands(sub) -> None:

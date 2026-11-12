@@ -5,7 +5,7 @@ attendance corpus: 1,797 people in 1,800 identity folders, 51,084 punch photos, 
 registration photos and about 11 months of timestamps. Everything runs locally on a
 laptop CPU with free, open-source tools.
 
-**Status: phase 3 of 17 complete (face alignment). Phase 4 (embeddings, metrics & pretrained benchmark) awaits approval.**
+**Status: phase 4 of 17 complete (embeddings, metrics & pretrained benchmark). Phase 6 (noise audit & secure review interface) awaits approval; phase 5 is optional.**
 **Private project: internal research only, no licence granted, not for publication.**
 See [docs/07_STATUS.md](docs/07_STATUS.md) and the phase reports in
 [docs/phases/](docs/phases/).
@@ -55,6 +55,7 @@ runs on synthetic data only.
 | [phases/PHASE_01_FOUNDATION.md](docs/phases/PHASE_01_FOUNDATION.md) | Phase 1: environment, library, backend, frontend, containers, privacy guard — full code walkthrough and measurements |
 | [phases/PHASE_02_DATA_LAYER.md](docs/phases/PHASE_02_DATA_LAYER.md) | Phase 2: catalogue, pseudonymisation, split, research set, QA labels, integrity, privacy controls — code walkthrough and real-data results |
 | [phases/PHASE_03_FACE_ALIGNMENT.md](docs/phases/PHASE_03_FACE_ALIGNMENT.md) | Phase 3: model registry, SCRFD/YuNet detection, padded retry, 112×112 alignment, resumable job, crop store — code walkthrough and full-corpus results |
+| [phases/PHASE_04_EMBEDDINGS_BENCHMARK.md](docs/phases/PHASE_04_EMBEDDINGS_BENCHMARK.md) | Phase 4: recognition models, embedding store, frozen protocols P1–P3, metrics, identity bootstrap, validation benchmark — code walkthrough and results |
 | [DATA_DECISION_LOG.md](docs/DATA_DECISION_LOG.md) | Every data inclusion/exclusion decision with its evidence |
 
 ## Quick start
@@ -67,6 +68,7 @@ make build && make test         # build images, run Python + frontend suites
 make app                        # private API on :8000, UI on :5173 (localhost only)
 make models && make test-vision # install + verify detector weights, real-weight tests
 make lab CMD="align status"     # private-data commands run in the no-network lab container
+make lab CMD="benchmark run"    # pretrained benchmark on the validation split
 make help                       # every target
 ```
 

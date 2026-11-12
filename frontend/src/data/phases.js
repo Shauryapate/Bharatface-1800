@@ -4,7 +4,7 @@ export const PHASES = [
   { id: 1, title: 'Environment & foundation', status: 'done' },
   { id: 2, title: 'Data layer', status: 'done' },
   { id: 3, title: 'Face alignment', status: 'done' },
-  { id: 4, title: 'Embeddings, metrics & pretrained benchmark', status: 'planned' },
+  { id: 4, title: 'Embeddings, metrics & pretrained benchmark', status: 'done' },
   { id: 5, title: 'Public-data sanity check', status: 'planned', optional: true },
   { id: 6, title: 'Noise audit & secure review interface', status: 'planned' },
   { id: 7, title: 'Core studies', status: 'planned' },

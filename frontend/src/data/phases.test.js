@@ -4,8 +4,8 @@ import { CURRENT_PHASE, PHASE_LABEL, PHASES } from './phases.js';
 
 describe('phases', () => {
   it('derives the current phase from the last completed one', () => {
-    expect(CURRENT_PHASE).toBe(3);
-    expect(PHASE_LABEL).toBe('3 of 17');
+    expect(CURRENT_PHASE).toBe(4);
+    expect(PHASE_LABEL).toBe('4 of 17');
   });
 
   it('lists every plan phase once, in order', () => {

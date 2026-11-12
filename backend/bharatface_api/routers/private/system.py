@@ -14,7 +14,7 @@ from ...schemas import SystemInfo
 
 router = APIRouter(prefix="/api/v1", tags=["system"])
 
-CURRENT_PHASE = 3  # last completed phase of 08_DEVELOPMENT_PLAN.md
+CURRENT_PHASE = 4  # last completed phase of 08_DEVELOPMENT_PLAN.md
 
 
 @router.get("/system", response_model=SystemInfo)

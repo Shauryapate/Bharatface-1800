@@ -1,6 +1,6 @@
 # 07 — Status
 
-Updated 2026-11-12 (phases 1–3 complete; phase 4 awaits approval).
+Updated 2026-11-12 (phases 1–4 complete; phase 6 awaits approval).
 
 ## Done
 
@@ -44,6 +44,12 @@ Updated 2026-11-12 (phases 1–3 complete; phase 4 awaits approval).
 | 7 defects fixed, incl. `.gitignore` hiding 17 source files (the phase-2 data layer) and a CLI error path that bypassed redaction; 291 Python (85 new) + 26 frontend tests pass, 93 % coverage | `PHASE_03_FACE_ALIGNMENT.md` §6.1, §7 |
 | `DATA_DECISION_LOG.md` D-013 (26 people without a detectable registration face), D-014 (unusual alignments kept and flagged) | `docs/DATA_DECISION_LOG.md` |
 | **Phase 3 complete** | `docs/phases/PHASE_03_FACE_ALIGNMENT.md` |
+| Owner decisions 2026-11-12: SFace download approved; EdgeFace deferred | `PHASE_04_EMBEDDINGS_BENCHMARK.md` §1 |
+| ArcFace R50 imported and SFace downloaded, both hash-verified; embedding store, resumable embedding job, frozen P1–P3 protocols (test refused in code), metrics library, identity bootstrap with paired comparisons, benchmark, CLI, `forget` for embeddings and protocols | `PHASE_04_EMBEDDINGS_BENCHMARK.md` §4 |
+| Research set embedded by 3 pipelines (ArcFace/SCRFD 55 min; SFace 3 min each); val protocols frozen (357 identities) | `PHASE_04_EMBEDDINGS_BENCHMARK.md` §6.3–6.4 |
+| **Benchmark on val**: ArcFace/SCRFD P1 end-to-end FNMR 3.13 % at FMR 0.001 (1.97–4.53), EER 2.03 %, rank-1 97.2 % — matches phase 0's independent measurement; SFace costs 4.6 points at FMR 0.001 on P1; YuNet crops hurt SFace by 4.5 points | `PHASE_04_EMBEDDINGS_BENCHMARK.md` §6.5–6.9 |
+| 6 defects fixed (incl. YuNet pipeline dropping YuNet-only faces; bootstrap 4.8× faster); 358 Python (67 new) + 26 frontend tests pass, 94 % coverage | `PHASE_04_EMBEDDINGS_BENCHMARK.md` §6.1, §7 |
+| **Phase 4 complete** | `docs/phases/PHASE_04_EMBEDDINGS_BENCHMARK.md` |
 
 ## In progress
 
@@ -55,7 +61,7 @@ Updated 2026-11-12 (phases 1–3 complete; phase 4 awaits approval).
 
 | Item | Waiting for |
 |---|---|
-| Phase 4 (embeddings, metrics, pretrained benchmark) | the owner's go-ahead; it will also ask before downloading any model weights |
+| Phase 6 (noise audit & secure review interface) | the owner's go-ahead, and later the owner's review of ~50 identities. Phase 5 (public-data check) is optional and needs a licence review and download approval |
 | `sudo loginctl enable-linger $USER` (optional, plan §3 step 7) | only needed if the rootless daemon must run without a login session; not required so far |
 
 ## Blocked
@@ -84,10 +90,10 @@ Details: `PHASE_02_DATA_LAYER.md` §9, `PHASE_03_FACE_ALIGNMENT.md` §9.
 
 ## Open technical items
 
-- EdgeFace weight terms, OFIQ bundled-model terms, DigiFace-1M full licence text.
+- OFIQ bundled-model terms, DigiFace-1M full licence text. EdgeFace deferred by the owner (2026-11-12).
 - Public-data check is optional; any dataset needs a licence review and owner approval before download.
-- Recognition-only speed per model on this CPU: unknown until phase P2. The
-  phase-1 benchmark measures one worker's arithmetic, not detector or model speed.
+- Recognition speed measured (phase 4): ArcFace R50 409 ms, SFace 19 ms per image on one thread.
+- Phase-4 numbers use raw lists; no accuracy claim before the phase-6 noise audit.
 - Alignment time measured (phase 3): 63 min + 74 min at 3 workers; the ~10 h / ~15 h estimates are superseded.
 - SCRFD is licensed for non-commercial research only; production needs another detector or a licence (YuNet, MIT, agrees on 99.4–99.9 %).
 - Study order changed: RQ5 (noise audit) runs before RQ1–RQ4, as the roadmap already has it in P4.

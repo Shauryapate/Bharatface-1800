@@ -205,6 +205,17 @@ them: (a) use the YuNet crop where SCRFD failed (13 identities); (b) enrol those
 people from an early punch photo instead; (c) keep them out of enrolment and
 count them as enrolment failures, which is what a deployed system would face.
 
+**Phase-4 evidence (2026-11-12, validation split, aggregates only).** In val,
+5 of 357 identities (1.4 %) cannot be enrolled from SCRFD crops; YuNet crops
+enrol 3 of them (failure to enrol 0.56 %). With the permissive SFace model,
+YuNet crops are nevertheless worse overall (P1 end-to-end miss rate at FMR
+0.001: 12.2 % vs 7.8 %, paired interval excludes 0). The enrolment failures
+cost the baseline (ArcFace on SCRFD crops) 0.19 points of end-to-end miss
+rate at FMR 0.001 (3.13 % vs 2.94 % comparison level). Option (a) with the
+ArcFace model on YuNet crops for the SCRFD failures only has not been measured
+yet; it is a small follow-up for phase 6 or 7. Recommendation unchanged: keep
+counting them as enrolment failures until then.
+
 ---
 
 ## D-014 — Unusual alignments are kept and flagged, not removed

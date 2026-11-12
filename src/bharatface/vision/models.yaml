@@ -31,3 +31,23 @@ astronaut_png:
   licence: "Public domain (NASA photograph of astronaut Eileen Collins, via scikit-image)"
   import_from: null
   url: https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/astronaut.png
+
+# --------------------------------------------------------------- recognition (phase 4)
+
+arcface_r50:
+  file: w600k_r50.onnx
+  # Measured on the local buffalo_l copy (InsightFace publishes no per-file hash).
+  sha256: 4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43
+  kind: recognizer
+  licence: "InsightFace pretrained model: non-commercial research only"
+  import_from: buffalo_l/w600k_r50.onnx
+  url: null
+
+sface_2021dec:
+  file: face_recognition_sface_2021dec.onnx
+  # Published by OpenCV in the Git LFS pointer of opencv_zoo (size 38,696,353 bytes).
+  sha256: 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79
+  kind: recognizer
+  licence: "Apache 2.0 (OpenCV Zoo)"
+  import_from: null
+  url: https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx

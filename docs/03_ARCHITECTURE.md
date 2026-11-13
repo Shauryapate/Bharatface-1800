@@ -52,10 +52,13 @@ BharatFace-1800/            public: code, docs, configs, public-data results
 ├── protocols/<split>/      P1/P2/P3.parquet + meta.json with content hashes   (phase 4; no test)
 ├── runs/                   experiment outputs; benchmark-<split>-<time>/metrics.json, report.md
 ├── gallery/                enrolled templates
-├── review/                 owner's review decisions (phase 6)
+├── noise/                  images/identities/pairs.parquet (audit), meta.json,
+│                           exclusions.parquet + clean.json (phase 6)
+├── review/                 items.parquet + queue.parquet (blinded queue),
+│                           decisions.jsonl (append-only owner verdicts) (phase 6)
 ├── volunteers/             consented personal/family test data, kept apart
 ├── secrets/                pseudonym.key, id_hmac.key, id_denylist.txt (hex keys, 600);
-│                           dashboard password hash (phase 6)
+│                           dashboard_password.json: scrypt hash only (phase 6)
 ├── exports/                gate-approved aggregates only
 └── access.log
 ```
@@ -140,3 +143,24 @@ for external processing (B2). It is not part of the default architecture.
 Superseded statements: memory budget is now **4 GB with 3 workers**; the
 split is train/val/test 50/20/30; the earlier "5–6 hour" alignment estimate
 is replaced by phase-3 measurements.
+
+## Phase 6: noise audit and the review app
+
+```
+embeddings/arcface_r50__scrfd ─► noise audit (train + val) ─► noise/{images,identities,pairs}.parquet
+                                        │                         │
+                                        │ review queue (blinded)  │ QA recall (Wilson intervals)
+                                        ▼                         ▼
+browser ─127.0.0.1:5173─► web (Vite) ─/api─► api (internal network, private folder read-only)
+                                                   │  login (scrypt, HttpOnly cookie, CSRF header)
+                                                   │  queue / item / crop PNG / decision
+                                                   ▼
+                                       review/decisions.jsonl (append-only)
+                                                   │
+                                  noise freeze ────┴─► noise/exclusions.parquet ─► protocols/<split>-clean
+```
+
+| Container | Network | Private folder | Published port |
+|---|---|---|---|
+| `api` | `app-internal` only (no route out) | read-only; `review/` and `access.log` writable | none |
+| `web` | `app-internal` + default | none | 127.0.0.1:5173 |

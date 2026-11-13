@@ -102,6 +102,9 @@ company's retention policy allows, with the action logged.
 - [ ] `export` gate passed
 - [ ] no file under the private folder referenced by absolute path in docs
 - [ ] no employee ID, name or batch name that identifies a client site
-- [ ] no private-corpus number in any committed file (B1b not granted)
+- [ ] private-corpus numbers in committed files are **aggregates only** (no group
+      under 10 people, no ID, no per-person value), and only because the
+      repository is private (owner decision 2026-11-12); publishing them
+      anywhere else still needs B1b
 - [ ] repository is private
 - [ ] for any deployment: privacy gate passed and owner approval recorded

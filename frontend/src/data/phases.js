@@ -6,7 +6,7 @@ export const PHASES = [
   { id: 3, title: 'Face alignment', status: 'done' },
   { id: 4, title: 'Embeddings, metrics & pretrained benchmark', status: 'done' },
   { id: 5, title: 'Public-data sanity check', status: 'planned', optional: true },
-  { id: 6, title: 'Noise audit & secure review interface', status: 'planned' },
+  { id: 6, title: 'Noise audit & secure review interface', status: 'active' },
   { id: 7, title: 'Core studies', status: 'planned' },
   { id: 8, title: 'Quality study', status: 'planned' },
   { id: 9, title: 'Learned components on embeddings', status: 'planned' },

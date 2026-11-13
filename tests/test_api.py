@@ -57,3 +57,20 @@ def test_demo_cors_from_env(monkeypatch):
     client = TestClient(app_demo.create_app())
     r = client.get("/api/v1/health", headers={"Origin": "https://demo.example"})
     assert r.headers["access-control-allow-origin"] == "https://demo.example"
+
+
+def test_no_telemetry_exporter_even_when_the_environment_asks(monkeypatch, caplog):
+    """FastAPI tries to set up OpenTelemetry export at start-up when the environment
+    asks for it (it only fails today because the exporter package is absent). The
+    factory pins that off, so not even the attempt happens (phase 6 finding)."""
+    import logging
+
+    from fastapi.telemetry import _runtime
+
+    monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid:4318")
+    before = list(_runtime._owned)
+    with caplog.at_level(logging.DEBUG), TestClient(app_private.create_app()) as client:
+        assert client.get("/api/v1/health").status_code == 200
+    assert _runtime._owned == before
+    assert "telemetry" not in caplog.text.lower()

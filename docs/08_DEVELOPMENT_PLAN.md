@@ -13,7 +13,7 @@ deployment requirements. Approved by the owner on 2026-11-11.
 | 3 Face alignment | **done** (D-013 pending, not blocking) | `phases/PHASE_03_FACE_ALIGNMENT.md` |
 | 4 Embeddings, metrics & pretrained benchmark | **done** (EdgeFace deferred by owner) | `phases/PHASE_04_EMBEDDINGS_BENCHMARK.md` |
 | 5 Public-data sanity check | optional — needs licence review and download approval | — |
-| 6 Noise audit & secure review interface | next — awaits owner approval | — |
+| 6 Noise audit & secure review interface | **built and run; waiting for the owner's review** | `phases/PHASE_06_NOISE_AUDIT_REVIEW.md` |
 | 7 – 17 | planned | — |
 
 Measured numbers that supersede estimates below: research set **21,791**

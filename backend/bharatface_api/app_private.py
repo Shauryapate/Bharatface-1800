@@ -1,4 +1,8 @@
-"""Private local app. Run: ``uvicorn bharatface_api.app_private:app``. Bind to 127.0.0.1 only."""
+"""Private local app. Run: ``uvicorn bharatface_api.app_private:app``. Bind to 127.0.0.1 only.
+
+Phase 6 adds the owner's login and the review routes. Everything that returns
+data derived from employees sits behind ``require_session``.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +12,8 @@ from bharatface.config import load_settings
 
 from .factory import build_app
 from .routers.common import health
-from .routers.private import system
+from .routers.private import auth, review, system
+from .security import LoginThrottle, SessionStore
 
 
 def create_app() -> FastAPI:
@@ -19,8 +24,13 @@ def create_app() -> FastAPI:
         cors_origins=settings.api.cors_origins,
         docs=True,
     )
+    app.state.private_root = settings.paths.private_root
+    app.state.sessions = SessionStore()
+    app.state.throttle = LoginThrottle()
     app.include_router(health.router)
     app.include_router(system.router)
+    app.include_router(auth.router)
+    app.include_router(review.router)
     return app
 
 

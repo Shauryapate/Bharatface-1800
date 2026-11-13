@@ -140,11 +140,29 @@ services:
     mem_limit: ${BF_LAB_MEMORY_GB:-4}g
     memswap_limit: ${BF_LAB_MEMORY_GB:-4}g
 
-  # Private backend, reachable from this machine only.
+  # Private backend (phase 6: login + review). It serves employee face crops, so:
+  #  * the private folder is mounted READ-ONLY; only review/ (decisions) and
+  #    access.log are writable;
+  #  * it sits on an INTERNAL network only: no route to the internet, and no
+  #    published port. The browser reaches it through the web container's /api
+  #    proxy on 127.0.0.1:5173.
   api:
     <<: *python
     command: ["uvicorn", "bharatface_api.app_private:app", "--host", "0.0.0.0", "--port", "8000"]
-    ports: ["127.0.0.1:8000:8000"]
+    networks: [app-internal]
+    environment:
+      BF_PRIVATE_ROOT: /data/private
+    volumes:
+      - type: bind
+        source: ${BF_PRIVATE_HOST:?set BF_PRIVATE_HOST (see .env.example)}
+        target: /data/private
+        read_only: true
+      - type: bind
+        source: ${BF_PRIVATE_HOST:?set BF_PRIVATE_HOST}/review
+        target: /data/private/review
+      - type: bind
+        source: ${BF_PRIVATE_HOST:?set BF_PRIVATE_HOST}/access.log
+        target: /data/private/access.log
     mem_limit: 1g
     memswap_limit: 1g
 
@@ -157,6 +175,8 @@ services:
     volumes: *web-source
     tmpfs: [/tmp, /app/node_modules/.vite]
     ports: ["127.0.0.1:5173:5173"]
+    # app-internal to reach the API; default only so the port can be published.
+    networks: [app-internal, default]
     depends_on: [api]
     mem_limit: 768m
 
@@ -199,3 +219,8 @@ services:
     volumes:
       - { type: bind, source: ./frontend, target: /app }
     command: ["npm", "install", "--package-lock-only", "--no-audit", "--no-fund"]
+
+networks:
+  # No gateway: containers on this network alone cannot reach any other network.
+  app-internal:
+    internal: true

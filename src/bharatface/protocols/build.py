@@ -76,9 +76,15 @@ def check_split(split: str) -> None:
         raise ProtocolError(f"unknown split '{split}'")
 
 
-def split_dir(private_root: Path, split: str) -> Path:
+VARIANTS = ("raw", "clean")
+
+
+def split_dir(private_root: Path, split: str, variant: str = "raw") -> Path:
+    """``protocols/<split>`` for the raw lists, ``protocols/<split>-clean`` for clean ones."""
     check_split(split)
-    return private_root / PROTOCOLS_DIR / split
+    if variant not in VARIANTS:
+        raise ProtocolError(f"unknown list variant '{variant}'")
+    return private_root / PROTOCOLS_DIR / (split if variant == "raw" else f"{split}-clean")
 
 
 def ist_day(captured_ms: int | None) -> int | None:
@@ -174,11 +180,30 @@ def _counts(name: str, table: pa.Table) -> dict[str, Any]:
 
 
 def build(
-    private_root: Path, catalog: pa.Table, research: pa.Table, splits: pa.Table, split: str
+    private_root: Path,
+    catalog: pa.Table,
+    research: pa.Table,
+    splits: pa.Table,
+    split: str,
+    *,
+    variant: str = "raw",
+    exclusions: set[str] | None = None,
+    exclusions_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Write the three tables and ``meta.json``; refuse to overwrite different lists."""
-    directory = split_dir(private_root, split)
-    tables = build_tables(split_images(catalog, research, splits, split))
+    """Write the three tables and ``meta.json``; refuse to overwrite different raw lists.
+
+    ``variant="clean"`` drops every image in ``exclusions`` (phase 6, noise
+    audit). Clean lists follow the exclusion list, which changes while the
+    owner's review is open, so a clean variant may be rebuilt; its meta records
+    the exclusion hash and whether that list was provisional or final.
+    """
+    directory = split_dir(private_root, split, variant)
+    if variant == "clean" and exclusions is None:
+        raise ProtocolError("clean lists need the exclusion list")
+    images = split_images(catalog, research, splits, split)
+    if variant == "clean":
+        images = [i for i in images if i.image_id not in exclusions]
+    tables = build_tables(images)
     hashes = {name: content_hash(table) for name, table in tables.items()}
 
     meta_file = directory / "meta.json"
@@ -186,10 +211,11 @@ def build(
         previous = json.loads(meta_file.read_text())
         if previous.get("hashes") == hashes:
             return {**previous, "unchanged": True}
-        raise ProtocolError(
-            "frozen protocol lists exist for this split and the inputs have changed; "
-            "remove the split's protocols folder deliberately to rebuild them"
-        )
+        if variant == "raw":
+            raise ProtocolError(
+                "frozen protocol lists exist for this split and the inputs have changed; "
+                "remove the split's protocols folder deliberately to rebuild them"
+            )
 
     directory.mkdir(parents=True, exist_ok=True)
     directory.chmod(0o700)
@@ -201,10 +227,21 @@ def build(
         target.chmod(0o600)
     meta = {
         "split": split,
+        "variant": variant,
         "rules": RULES_VERSION,
         "hashes": hashes,
         "counts": {name: _counts(name, table) for name, table in tables.items()},
     }
+    if variant == "clean":
+        meta["exclusions"] = {
+            "sha256": (exclusions_meta or {}).get("exclusions_sha256"),
+            "status": (exclusions_meta or {}).get("status"),
+            "photos_removed_from_split": sum(
+                1
+                for i in split_images(catalog, research, splits, split)
+                if i.image_id in exclusions
+            ),
+        }
     tmp = meta_file.with_name("meta.json.tmp")
     tmp.write_text(json.dumps(meta, indent=2, sort_keys=True))
     tmp.replace(meta_file)
@@ -212,12 +249,16 @@ def build(
     return {**meta, "unchanged": False}
 
 
-def load(private_root: Path, split: str) -> tuple[dict[str, pa.Table], dict[str, Any]]:
+def load(
+    private_root: Path, split: str, variant: str = "raw"
+) -> tuple[dict[str, pa.Table], dict[str, Any]]:
     """Read the frozen tables, verifying each against its recorded hash."""
-    directory = split_dir(private_root, split)
+    directory = split_dir(private_root, split, variant)
     meta_file = directory / "meta.json"
     if not meta_file.is_file():
-        raise ProtocolError(f"no protocols for split '{split}'; run 'protocols build' first")
+        raise ProtocolError(
+            f"no {variant} protocols for split '{split}'; run 'protocols build' first"
+        )
     meta = json.loads(meta_file.read_text())
     tables = {}
     for name in SCHEMAS:

@@ -47,7 +47,9 @@ test-web:
 lab: private-root models-root ## run a CLI command on private data: make lab CMD="doctor --require-dataset"
 	$(COMPOSE) run --rm lab bharatface $(CMD)
 
-app: ## private app: API on 127.0.0.1:8000, UI on 127.0.0.1:5173
+app: private-root ## private app (login + review): UI and /api on 127.0.0.1:5173 only
+	mkdir -p "$(BF_PRIVATE_HOST)/review" && chmod 700 "$(BF_PRIVATE_HOST)/review"
+	touch "$(BF_PRIVATE_HOST)/access.log" && chmod 600 "$(BF_PRIVATE_HOST)/access.log"
 	$(COMPOSE) up --build api web
 
 demo: ## demo app (synthetic): API on 127.0.0.1:8001, UI on 127.0.0.1:5174

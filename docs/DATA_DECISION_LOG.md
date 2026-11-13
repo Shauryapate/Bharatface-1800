@@ -234,3 +234,24 @@ probe (plan rule); no image is removed for geometry alone. These counts are the
 input to the noise audit (phase 6) and the quality study (phase 8), where a
 human reviewer sees the flagged images in the secure interface and decides. A
 threshold chosen now, before anyone has looked, would be a guess.
+
+---
+
+## D-015 — Automatic exclusion list from the noise audit (provisional)
+
+**Date:** 2026-11-12 · **Decided by:** automatic rule (A73, A76, A80), **owner review pending**
+**Evidence:** phase-6 audit of the 1,257 train and validation identities
+(1,246 judgeable). 231 identities flagged; 580 photos excluded across 223
+identities: 278 outside their identity's main cluster, 118 from 11 identities
+whose registration disagrees with their punches, 111 from the smaller identity
+of 44 suspected same-person pairs, 42 from 22 two-photo identities whose photos
+disagree, 31 near-duplicate copies across identities. QA labels: the audit
+flags 12 of 16 identities with an identity complaint (75 %, interval 50–90 %),
+against 17 % of unlabelled identities.
+
+**Decision:** the clean protocol lists (`protocols/val-clean`) exclude these
+photos. The list is **provisional**: the owner's review of 50 blinded items
+measures how often the audit is right and overrides it item by item; after the
+last decision, `noise freeze` writes the final list and the clean lists are
+rebuilt. Raw lists stay frozen and are always reported next to clean ones.
+Nothing in the dataset changes.

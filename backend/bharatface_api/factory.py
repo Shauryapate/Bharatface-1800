@@ -18,13 +18,17 @@ def build_app(*, title: str, mode: str, cors_origins: Iterable[str], docs: bool)
         docs_url="/docs" if docs else None,
         redoc_url=None,
         openapi_url="/openapi.json" if docs else None,
+        # FastAPI can export traces to an OpenTelemetry endpoint named by
+        # environment variables. This project sends nothing anywhere, so that
+        # is pinned off in code, whatever the environment says (A79).
+        telemetry={"auto_configure": False},
     )
     app.state.mode = mode
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(cors_origins),
         allow_methods=["GET", "POST", "PUT", "DELETE"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "X-BF-Request"],
         allow_credentials=mode == "private",
     )
 

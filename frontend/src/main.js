@@ -11,6 +11,7 @@ import { routesForMode } from './data/routes.js';
 import { clear } from './dom.js';
 import { renderOverview } from './pages/overview.js';
 import { renderNotFound, renderPlaceholder } from './pages/placeholder.js';
+import { renderReview } from './pages/review.js';
 import { createRouter } from './router.js';
 import { initTheme } from './theme.js';
 
@@ -36,6 +37,7 @@ createRouter(routes, (route) => {
   clear(shell.main);
   if (!route) renderNotFound(shell.main);
   else if (route.id === 'overview') renderOverview(shell.main, { api, config });
+  else if (route.id === 'review' && !config.isDemo) renderReview(shell.main, { api });
   else renderPlaceholder(shell.main, route);
   shell.main.focus({ preventScroll: true });
 }).start();

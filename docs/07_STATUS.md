@@ -1,6 +1,6 @@
 # 07 — Status
 
-Updated 2026-11-12 (phases 1–4 complete; phase 6 awaits approval).
+Updated 2026-11-12 (phases 1–4 complete; phase 6 built and run, **waiting for the owner's review**).
 
 ## Done
 
@@ -50,6 +50,11 @@ Updated 2026-11-12 (phases 1–4 complete; phase 6 awaits approval).
 | **Benchmark on val**: ArcFace/SCRFD P1 end-to-end FNMR 3.13 % at FMR 0.001 (1.97–4.53), EER 2.03 %, rank-1 97.2 % — matches phase 0's independent measurement; SFace costs 4.6 points at FMR 0.001 on P1; YuNet crops hurt SFace by 4.5 points | `PHASE_04_EMBEDDINGS_BENCHMARK.md` §6.5–6.9 |
 | 6 defects fixed (incl. YuNet pipeline dropping YuNet-only faces; bootstrap 4.8× faster); 358 Python (67 new) + 26 frontend tests pass, 94 % coverage | `PHASE_04_EMBEDDINGS_BENCHMARK.md` §6.1, §7 |
 | **Phase 4 complete** | `docs/phases/PHASE_04_EMBEDDINGS_BENCHMARK.md` |
+| Owner decisions 2026-11-12: aggregates may stay in the private repo (checklist amended, A83); review shows pseudonym prefix + crops only (A82) | `PHASE_06_NOISE_AUDIT_REVIEW.md` §1 |
+| Noise audit, QA recall, blinded review queue, exclusion list with owner overrides, raw/clean protocol lists, secure local review app (scrypt login, HttpOnly cookie, CSRF header, throttle; API read-only, internal network, no port), synthetic sandbox | `PHASE_06_NOISE_AUDIT_REVIEW.md` §4 |
+| Audit on train + val: 231 of 1,246 judged identities flagged; 2.7 % of punches outside their main cluster; QA identity-problem recall 12/16 (50–90 %) vs 17 % base rate | `PHASE_06_NOISE_AUDIT_REVIEW.md` §6.2–6.3 |
+| Provisional clean lists: ArcFace P1 end-to-end FNMR 3.13 % → 0.33 % (upper bound: same model built the list); independent SFace 7.76 % → 4.21 % | `PHASE_06_NOISE_AUDIT_REVIEW.md` §6.6 |
+| FastAPI OpenTelemetry auto-configuration found and pinned off; 407 Python + 35 frontend tests pass | `PHASE_06_NOISE_AUDIT_REVIEW.md` §6.1, §7 |
 
 ## In progress
 
@@ -61,7 +66,9 @@ Updated 2026-11-12 (phases 1–4 complete; phase 6 awaits approval).
 
 | Item | Waiting for |
 |---|---|
-| Phase 6 (noise audit & secure review interface) | the owner's go-ahead, and later the owner's review of ~50 identities. Phase 5 (public-data check) is optional and needs a licence review and download approval |
+| **Owner's review of 50 items** (phase 6) | the owner: `make lab CMD="review set-password"`, `make app`, http://127.0.0.1:5173/#/review (`PHASE_06` §10) |
+| Phase 6 completion: precision, final exclusion list, frozen clean lists | the review |
+| Phase 7 (core studies) | phase 6 completion and the owner's go-ahead. Phase 5 stays optional |
 | `sudo loginctl enable-linger $USER` (optional, plan §3 step 7) | only needed if the rootless daemon must run without a login session; not required so far |
 
 ## Blocked

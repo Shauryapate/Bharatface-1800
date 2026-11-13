@@ -105,15 +105,26 @@ def cmd_embed_status(settings: Settings, _args: Namespace) -> int:
 def cmd_protocols_build(settings: Settings, args: Namespace) -> int:
     private_root = _private_root(settings)
     protocols.check_split(args.split)
+    exclusions = exclusions_meta = None
+    if args.list == "clean":
+        from .noise import clean
+
+        exclusions, exclusions_meta = clean.read_exclusions(private_root)
     meta = protocols.build(
         private_root,
         catalog.read_catalog(private_root),
         research_set.read(private_root),
         splits.read(private_root),
         args.split,
+        variant=args.list,
+        exclusions=exclusions,
+        exclusions_meta=exclusions_meta,
     )
     access_log.record(
-        private_root, "protocols-build", split=args.split, details={"unchanged": meta["unchanged"]}
+        private_root,
+        "protocols-build",
+        split=args.split,
+        details={"list": args.list, "unchanged": meta["unchanged"]},
     )
     return _emit(_suppressed(meta))
 
@@ -122,9 +133,11 @@ def cmd_protocols_status(settings: Settings, _args: Namespace) -> int:
     private_root = _private_root(settings)
     out = {}
     for split in protocols.ALLOWED_SPLITS:
-        meta_file = protocols.split_dir(private_root, split) / "meta.json"
-        if meta_file.is_file():
-            out[split] = _suppressed(json.loads(meta_file.read_text()))
+        for variant in protocols.VARIANTS:
+            meta_file = protocols.split_dir(private_root, split, variant) / "meta.json"
+            if meta_file.is_file():
+                name = split if variant == "raw" else f"{split}-{variant}"
+                out[name] = _suppressed(json.loads(meta_file.read_text()))
     access_log.record(private_root, "protocols-status", details={"splits": len(out)})
     return _emit({"protocols": out})
 
@@ -164,6 +177,7 @@ def cmd_benchmark_run(settings: Settings, args: Namespace) -> int:
         pipelines,
         replicates=args.bootstrap,
         seed=args.seed,
+        variant=args.list,
         progress=progress,
     )
     access_log.record(
@@ -173,6 +187,7 @@ def cmd_benchmark_run(settings: Settings, args: Namespace) -> int:
         {
             "run": run_name,
             "split": args.split,
+            "lists": args.list,
             "identities_evaluated": metrics["identities_evaluated"],
             "headline": benchmark.headline(metrics),
             "written": ["metrics.json", "report.md"],

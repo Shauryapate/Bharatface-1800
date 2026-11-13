@@ -46,6 +46,17 @@ PID_TABLES: tuple[tuple[str, str], ...] = (
 PID_TABLE_GLOBS: tuple[tuple[str, str], ...] = (
     ("alignment/*/part-*.parquet", "pid"),
     ("protocols/*/P*.parquet", "pid"),
+    # phase 6: audit outputs, exclusion list and the review queue. Pair tables
+    # name two people; a row goes if either is the erased person. Afterwards
+    # 'noise freeze' and the clean lists must be rebuilt (their hashes change).
+    ("noise/images.parquet", "pid"),
+    ("noise/identities.parquet", "pid"),
+    ("noise/exclusions.parquet", "pid"),
+    ("noise/pairs.parquet", "pid_a"),
+    ("noise/pairs.parquet", "pid_b"),
+    ("review/queue.parquet", "pid"),
+    ("review/items.parquet", "pid_a"),
+    ("review/items.parquet", "pid_b"),
 )
 
 # Directories whose per-identity contents are removed, when they exist.
@@ -124,7 +135,7 @@ def forget(private_root: Path, pid: str, *, confirm: bool = False) -> ForgetResu
         for path in sorted(private_root.glob(pattern)):
             removed_total += _filter_table(path, column, pid, confirm)
         if removed_total:
-            result.rows_removed[pattern] = removed_total
+            result.rows_removed[pattern] = result.rows_removed.get(pattern, 0) + removed_total
 
     # Embedding stores (phase 4): one array per pipeline, rewritten without the
     # person's rows; an unfinished run of a pipeline is dropped entirely.

@@ -193,6 +193,43 @@ def _add_data_commands(sub) -> None:
 
     _add_vision_commands(sub)
     _add_eval_commands(sub)
+    _add_noise_commands(sub)
+
+
+def _add_noise_commands(sub) -> None:
+    """Phase-6 commands: noise audit, review queue and password, clean lists."""
+    from . import cli_noise
+    from .noise import review
+
+    noise = sub.add_parser("noise", help="label-noise audit (phase 6)")
+    noise_sub = noise.add_subparsers(dest="noise_command", required=True)
+    noise_sub.add_parser("audit", help="cluster each identity, flag noise").set_defaults(
+        func=cli_noise.cmd_noise_audit
+    )
+    noise_sub.add_parser("qa", help="audit recall on the QA reviewers' labels").set_defaults(
+        func=cli_noise.cmd_noise_qa
+    )
+    noise_sub.add_parser(
+        "freeze", help="write the exclusion list from flags and review decisions"
+    ).set_defaults(func=cli_noise.cmd_noise_freeze)
+
+    rev = sub.add_parser("review", help="the owner's review queue (phase 6)")
+    rev_sub = rev.add_subparsers(dest="review_command", required=True)
+    queue = rev_sub.add_parser("queue", help="build the blinded review queue")
+    queue.add_argument("--size", type=int, default=review.DEFAULT_SIZE)
+    queue.add_argument("--controls", type=int, default=review.DEFAULT_CONTROLS)
+    queue.add_argument("--pairs", type=int, default=review.DEFAULT_PAIRS)
+    queue.add_argument("--replace", action="store_true", help="rebuild (only before decisions)")
+    queue.set_defaults(func=cli_noise.cmd_review_queue)
+    rev_sub.add_parser("status", help="progress and measured precision").set_defaults(
+        func=cli_noise.cmd_review_status
+    )
+    pw = rev_sub.add_parser("set-password", help="set the review interface password")
+    pw.add_argument("--password-stdin", action="store_true", help="read it from stdin")
+    pw.set_defaults(func=cli_noise.cmd_review_set_password)
+    sb = rev_sub.add_parser("sandbox", help="create a synthetic private folder to try the UI")
+    sb.add_argument("--out", required=True, help="a new or empty folder")
+    sb.set_defaults(func=cli_noise.cmd_review_sandbox)
 
 
 def _add_eval_commands(sub) -> None:
@@ -222,6 +259,7 @@ def _add_eval_commands(sub) -> None:
     proto_sub = proto.add_subparsers(dest="protocols_command", required=True)
     build = proto_sub.add_parser("build", help="freeze P1-P3 for a split (test is refused)")
     build.add_argument("--split", default="val", help=f"one of {', '.join(ALLOWED_SPLITS)}")
+    build.add_argument("--list", choices=("raw", "clean"), default="raw")
     build.set_defaults(func=cli_eval.cmd_protocols_build)
     proto_sub.add_parser("status", help="frozen lists, counts and hashes").set_defaults(
         func=cli_eval.cmd_protocols_status
@@ -234,6 +272,7 @@ def _add_eval_commands(sub) -> None:
     brun.add_argument("--pipelines", default=",".join(benchmark.DEFAULT_PIPELINES))
     brun.add_argument("--bootstrap", type=int, default=bootstrap.DEFAULT_REPLICATES)
     brun.add_argument("--seed", type=int, default=bootstrap.DEFAULT_SEED)
+    brun.add_argument("--list", choices=("raw", "clean"), default="raw")
     brun.add_argument("--quiet", action="store_true", help="no progress on stderr")
     brun.set_defaults(func=cli_eval.cmd_benchmark_run)
 

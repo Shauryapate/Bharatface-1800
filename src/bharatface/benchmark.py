@@ -367,11 +367,12 @@ def run(
     *,
     replicates: int = bootstrap.DEFAULT_REPLICATES,
     seed: int = bootstrap.DEFAULT_SEED,
+    variant: str = "raw",
     progress: Callable[[str], None] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Evaluate and write ``runs/<run>/metrics.json`` + ``report.md``. Returns (run, metrics)."""
     protocols.check_split(split)
-    tables, proto_meta = protocols.load(private_root, split)
+    tables, proto_meta = protocols.load(private_root, split, variant)
     stores = {}
     for name in pipelines:
         model, crops = parse_pipeline(name)
@@ -379,10 +380,13 @@ def run(
 
     started = datetime.now(tz=UTC)
     body = evaluate(tables, stores, replicates=replicates, seed=seed, progress=progress)
-    run_name = f"benchmark-{split}-{started.strftime('%Y-%m-%dT%H-%M')}"
+    label = split if variant == "raw" else f"{split}-{variant}"
+    run_name = f"benchmark-{label}-{started.strftime('%Y-%m-%dT%H-%M-%S')}"
     metrics = {
         "run": run_name,
         "split": split,
+        "lists": variant,
+        "exclusions": proto_meta.get("exclusions"),
         "created": started.isoformat(timespec="seconds"),
         "protocol_rules": proto_meta.get("rules"),
         "protocol_hashes": proto_meta.get("hashes"),
@@ -456,7 +460,7 @@ def _rule(n: int) -> str:
 
 def render_report(metrics: dict[str, Any]) -> str:
     lines = [
-        f"# Pretrained benchmark — split `{metrics['split']}`",
+        f"# Pretrained benchmark — split `{metrics['split']}`, {metrics.get('lists', 'raw')} lists",
         "",
         f"Run `{metrics['run']}` · identities evaluated: {metrics['identities_evaluated']} · "
         f"bootstrap: {metrics['bootstrap']['replicates']} identity replicates, seed "

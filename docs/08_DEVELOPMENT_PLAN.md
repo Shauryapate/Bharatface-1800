@@ -14,7 +14,8 @@ deployment requirements. Approved by the owner on 2026-11-11.
 | 4 Embeddings, metrics & pretrained benchmark | **done** (EdgeFace deferred by owner) | `phases/PHASE_04_EMBEDDINGS_BENCHMARK.md` |
 | 5 Public-data sanity check | optional — needs licence review and download approval | — |
 | 6 Noise audit & secure review interface | **built and run; waiting for the owner's review** | `phases/PHASE_06_NOISE_AUDIT_REVIEW.md` |
-| 7 – 17 | planned | — |
+| 7 Core studies | **code built and tested on synthetic data only** (RQ1, RQ2, RQ4 + SFace clean-list sensitivity; RQ7 skipped by the owner). Real runs wait for phase 6 and the owner's approval | `phases/PHASE_07_CORE_STUDIES.md` |
+| 8 – 17 | planned | — |
 
 Measured numbers that supersede estimates below: research set **21,791**
 images (estimate ~21,800); **1,797** identities (1,800 folders); split
@@ -198,7 +199,7 @@ Effort in working days *(estimates)*; compute is unattended laptop time
 | 4 | **Embeddings, metrics & pretrained benchmark** | Trustworthy numbers for off-the-shelf models | model registry (`buffalo_l`, SFace; EdgeFace if its weight terms allow) · embedding store · protocols P1–P3 · metrics library · identity bootstrap · benchmark report on **val** | 3a | 5 |
 | 5 | **Public-data sanity check** *(optional)* | Show the harness reproduces a published result | licence and suitability review → **download only with your approval** → comparison with published figure | 4 | 2 |
 | 6 | **Noise audit & secure review interface** (RQ5) | Measure and remove wrong-person photos | clustering · duplicate search · comparison with 117 QA labels · **first slice of the local app**: login, review queue page, review API, localhost only · your review of ~50 identities · measured precision · frozen raw and clean lists | 4 | 6 + your review time |
-| 7 | **Core studies** (RQ1, RQ2, RQ4; RQ7 if time) | Cross-quality gap, model and detector comparison, ageing | one written result per question with interval and verdict | 6 | 5 |
+| 7 | **Core studies** (RQ1, RQ2, RQ4; RQ7 skipped by the owner 2026-11-14) | Cross-quality gap, model and detector comparison, ageing | one written result per question with interval and verdict | 6 | 5 |
 | 8 | **Quality study** (RQ3) | Learned quality score vs hand rules | quality features · small CPU model · error-versus-discard curves | 6 | 4 |
 | 9 | **Learned components on embeddings** (RQ6) | Close gaps without touching the backbone | calibration · quality-aware fusion · optional projection head (train on train, tune on val) | 7, 8 | 5 |
 | 10 | **Fine-tuning decision & conditional fine-tuning** | Fine-tune only if §7 says so | written decision · if yes: CPU feasibility test, or Kaggle **only after B2** · if no: documented and skipped | 9 | 2 (+5–8 if fine-tuning) |

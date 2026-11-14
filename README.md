@@ -5,7 +5,7 @@ attendance corpus: 1,797 people in 1,800 identity folders, 51,084 punch photos, 
 registration photos and about 11 months of timestamps. Everything runs locally on a
 laptop CPU with free, open-source tools.
 
-**Status: phase 4 of 17 complete. Phase 6 (noise audit & secure review interface) is built and run and waits for the owner's review; phase 5 is optional.**
+**Status: phase 4 of 17 complete. Phase 6 (noise audit & secure review interface) is built and run and waits for the owner's review. Phase 7 (core studies) is built and tested on synthetic data; its real runs wait for phase 6 and the owner's approval. Phase 5 is optional.**
 **Private project: internal research only, no licence granted, not for publication.**
 See [docs/07_STATUS.md](docs/07_STATUS.md) and the phase reports in
 [docs/phases/](docs/phases/).
@@ -57,6 +57,7 @@ runs on synthetic data only.
 | [phases/PHASE_03_FACE_ALIGNMENT.md](docs/phases/PHASE_03_FACE_ALIGNMENT.md) | Phase 3: model registry, SCRFD/YuNet detection, padded retry, 112×112 alignment, resumable job, crop store — code walkthrough and full-corpus results |
 | [phases/PHASE_04_EMBEDDINGS_BENCHMARK.md](docs/phases/PHASE_04_EMBEDDINGS_BENCHMARK.md) | Phase 4: recognition models, embedding store, frozen protocols P1–P3, metrics, identity bootstrap, validation benchmark — code walkthrough and results |
 | [phases/PHASE_06_NOISE_AUDIT_REVIEW.md](docs/phases/PHASE_06_NOISE_AUDIT_REVIEW.md) | Phase 6: noise audit, QA recall, blinded review queue, clean lists, secure local review app — code walkthrough, results and how to do the review |
+| [phases/PHASE_07_CORE_STUDIES.md](docs/phases/PHASE_07_CORE_STUDIES.md) | Phase 7: frozen analysis plan, RQ1 cross-quality gap, RQ2 models/licence/detector/cost, RQ4 ageing and rolling template, SFace clean-list sensitivity — code walkthrough and synthetic test evidence |
 | [DATA_DECISION_LOG.md](docs/DATA_DECISION_LOG.md) | Every data inclusion/exclusion decision with its evidence |
 
 ## Quick start

@@ -47,6 +47,9 @@ from . import audit, review
 EXCLUSIONS_FILE = "exclusions.parquet"
 PAIR_REASONS = ("same_person_as_other_identity", "near_duplicate")
 CLEAN_META = "clean.json"
+SFACE_NOISE_DIR = "noise-sface"
+# protocol list variant -> the folder holding the exclusion list it is built from
+EXCLUSION_DIRS = {"clean": audit.NOISE_DIR, "clean-sface": SFACE_NOISE_DIR}
 EXCLUSION_SCHEMA = pa.schema(
     [
         ("image_id", pa.string()),
@@ -147,15 +150,20 @@ def apply_decisions(
     return out, {"items_applied": applied}
 
 
-def freeze(private_root: Path) -> dict[str, Any]:
-    """Write the exclusion list and ``clean.json``; return aggregate counts."""
-    images, identities, pairs, meta = audit.read(private_root)
+def freeze(private_root: Path, directory_name: str = audit.NOISE_DIR) -> dict[str, Any]:
+    """Write the exclusion list and ``clean.json``; return aggregate counts.
+
+    ``directory_name`` selects whose audit is frozen: ``noise`` (ArcFace, phase 6)
+    or a sensitivity audit's folder. The owner's decisions are read, never
+    changed, and apply to either list: a verdict is about people, not models.
+    """
+    images, identities, pairs, meta = audit.read(private_root, directory_name)
     excluded, overrides = apply_decisions(
         automatic(images, identities, pairs), private_root, images
     )
     rows = [{"image_id": i, **e} for i, e in sorted(excluded.items())]
     table = pa.Table.from_pylist(rows, schema=EXCLUSION_SCHEMA)
-    directory = private_root / audit.NOISE_DIR
+    directory = private_root / directory_name
     target = directory / EXCLUSIONS_FILE
     tmp = target.with_name(EXCLUSIONS_FILE + ".tmp")
     pq.write_table(table, tmp, compression="zstd")
@@ -173,6 +181,7 @@ def freeze(private_root: Path) -> dict[str, Any]:
         "status": "final" if complete else "provisional",
         "exclusions_sha256": exclusions_hash(table),
         "audit_outputs_sha256": meta.get("outputs_sha256"),
+        "audit_pipeline": meta.get("pipeline"),
         "photos_excluded": len(rows),
         "identities_touched": audit.people(len({e["pid"] for e in excluded.values()})),
         "photos_by_reason": dict(sorted(reasons.items())),
@@ -191,8 +200,10 @@ def exclusions_hash(table: pa.Table) -> str:
     return digest.hexdigest()
 
 
-def read_exclusions(private_root: Path) -> tuple[set[str], dict[str, Any]]:
-    directory = private_root / audit.NOISE_DIR
+def read_exclusions(
+    private_root: Path, directory_name: str = audit.NOISE_DIR
+) -> tuple[set[str], dict[str, Any]]:
+    directory = private_root / directory_name
     meta_file = directory / CLEAN_META
     if not meta_file.is_file():
         raise audit.AuditError("no exclusion list; run 'noise freeze' first")

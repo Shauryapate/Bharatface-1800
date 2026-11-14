@@ -1,6 +1,6 @@
 # 07 — Status
 
-Updated 2026-11-12 (phases 1–4 complete; phase 6 built and run, **waiting for the owner's review**).
+Updated 2026-11-14 (phases 1–4 complete; phase 6 built and run, **waiting for the owner's review**; phase 7 code built and tested on **synthetic data only**, real runs waiting).
 
 ## Done
 
@@ -55,6 +55,9 @@ Updated 2026-11-12 (phases 1–4 complete; phase 6 built and run, **waiting for 
 | Audit on train + val: 231 of 1,246 judged identities flagged; 2.7 % of punches outside their main cluster; QA identity-problem recall 12/16 (50–90 %) vs 17 % base rate | `PHASE_06_NOISE_AUDIT_REVIEW.md` §6.2–6.3 |
 | Provisional clean lists: ArcFace P1 end-to-end FNMR 3.13 % → 0.33 % (upper bound: same model built the list); independent SFace 7.76 % → 4.21 % | `PHASE_06_NOISE_AUDIT_REVIEW.md` §6.6 |
 | FastAPI OpenTelemetry auto-configuration found and pinned off; 407 Python + 35 frontend tests pass | `PHASE_06_NOISE_AUDIT_REVIEW.md` §6.1, §7 |
+| Owner decisions 2026-11-14: phase 7 = RQ1, RQ2, RQ4 (RQ7 skipped); SFace clean-list sensitivity added; synthetic data only until phase 6 is approved | `PHASE_07_CORE_STUDIES.md` §1 |
+| Phase 7 code: frozen analysis plan (hash in code), phase-6 gate, RQ1, RQ2, P4 builder, RQ4 (fixed-effects slope, bins, rolling template), SFace-built clean list, CLI `study …` | `PHASE_07_CORE_STUDIES.md` §4 |
+| Synthetic evidence: every study finds planted effects and rejects absent ones; 441 Python (34 new) tests pass natively, 427 + 14 skipped in Docker, 95 % coverage; privacy guard 0 findings (denylist active); **no file in the private folder changed** | `PHASE_07_CORE_STUDIES.md` §6 |
 
 ## In progress
 
@@ -68,7 +71,7 @@ Updated 2026-11-12 (phases 1–4 complete; phase 6 built and run, **waiting for 
 |---|---|
 | **Owner's review of 50 items** (phase 6) | the owner: `make lab CMD="review set-password"`, `make app`, http://127.0.0.1:5173/#/review (`PHASE_06` §10) |
 | Phase 6 completion: precision, final exclusion list, frozen clean lists | the review |
-| Phase 7 (core studies) | phase 6 completion and the owner's go-ahead. Phase 5 stays optional |
+| Phase 7 real runs: `study sface-list`, `study p4`, `study rq1/rq2/rq4` on val | phase 6 completion (final exclusion list) and the owner's approval (`PHASE_07` §10). Phase 5 stays optional |
 | `sudo loginctl enable-linger $USER` (optional, plan §3 step 7) | only needed if the rootless daemon must run without a login session; not required so far |
 
 ## Blocked

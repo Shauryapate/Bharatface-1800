@@ -194,6 +194,39 @@ def _add_data_commands(sub) -> None:
     _add_vision_commands(sub)
     _add_eval_commands(sub)
     _add_noise_commands(sub)
+    _add_study_commands(sub)
+
+
+def _add_study_commands(sub) -> None:
+    """Phase-7 commands: frozen plan, SFace clean list, P4, RQ1, RQ2, RQ4."""
+    from . import cli_studies
+    from .protocols.build import ALLOWED_SPLITS
+
+    study = sub.add_parser("study", help="core studies RQ1, RQ2, RQ4 (phase 7)")
+    study_sub = study.add_subparsers(dest="study_command", required=True)
+    study_sub.add_parser("plan", help="the frozen analysis plan and its hash").set_defaults(
+        func=cli_studies.cmd_study_plan
+    )
+    split_help = f"one of {', '.join(ALLOWED_SPLITS)}"
+    sface = study_sub.add_parser("sface-list", help="audit with SFace, build clean-sface lists")
+    sface.add_argument("--split", default="val", help=split_help)
+    sface.set_defaults(func=cli_studies.cmd_study_sface_list)
+    p4 = study_sub.add_parser("p4", help="freeze the P4 longitudinal lists")
+    p4.add_argument("--split", default="val", help=split_help)
+    p4.add_argument("--lists", help="comma-separated; default: the plan's lists")
+    p4.set_defaults(func=cli_studies.cmd_study_p4)
+    for name, help_text, func in (
+        ("rq1", "cross- vs same-quality miss rates", cli_studies.cmd_study_rq1),
+        ("rq2", "models, licence cost, detector, ms per image", cli_studies.cmd_study_rq2),
+        ("rq4", "template ageing and the rolling template", cli_studies.cmd_study_rq4),
+    ):
+        p = study_sub.add_parser(name, help=help_text)
+        p.add_argument("--split", default="val", help=split_help)
+        p.add_argument("--lists", help="comma-separated; default: the plan's lists")
+        p.add_argument("--bootstrap", type=int, help="replicates; default: the plan's")
+        p.add_argument("--seed", type=int, help="default: the plan's")
+        p.add_argument("--quiet", action="store_true", help="no progress on stderr")
+        p.set_defaults(func=func)
 
 
 def _add_noise_commands(sub) -> None:
@@ -236,7 +269,7 @@ def _add_eval_commands(sub) -> None:
     """Phase-4 commands: embeddings, protocols and the pretrained benchmark."""
     from . import benchmark, cli_eval
     from .metrics import bootstrap
-    from .protocols.build import ALLOWED_SPLITS
+    from .protocols.build import ALLOWED_SPLITS, VARIANTS
     from .vision.embed import RECOGNIZERS
     from .vision.embedding import CROP_SOURCES, DEFAULT_CHUNK_SIZE, SCOPES
 
@@ -259,7 +292,7 @@ def _add_eval_commands(sub) -> None:
     proto_sub = proto.add_subparsers(dest="protocols_command", required=True)
     build = proto_sub.add_parser("build", help="freeze P1-P3 for a split (test is refused)")
     build.add_argument("--split", default="val", help=f"one of {', '.join(ALLOWED_SPLITS)}")
-    build.add_argument("--list", choices=("raw", "clean"), default="raw")
+    build.add_argument("--list", choices=VARIANTS, default="raw")
     build.set_defaults(func=cli_eval.cmd_protocols_build)
     proto_sub.add_parser("status", help="frozen lists, counts and hashes").set_defaults(
         func=cli_eval.cmd_protocols_status
@@ -272,7 +305,7 @@ def _add_eval_commands(sub) -> None:
     brun.add_argument("--pipelines", default=",".join(benchmark.DEFAULT_PIPELINES))
     brun.add_argument("--bootstrap", type=int, default=bootstrap.DEFAULT_REPLICATES)
     brun.add_argument("--seed", type=int, default=bootstrap.DEFAULT_SEED)
-    brun.add_argument("--list", choices=("raw", "clean"), default="raw")
+    brun.add_argument("--list", choices=VARIANTS, default="raw")
     brun.add_argument("--quiet", action="store_true", help="no progress on stderr")
     brun.set_defaults(func=cli_eval.cmd_benchmark_run)
 

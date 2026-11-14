@@ -164,3 +164,28 @@ browser ─127.0.0.1:5173─► web (Vite) ─/api─► api (internal network, 
 |---|---|---|---|
 | `api` | `app-internal` only (no route out) | read-only; `review/` and `access.log` writable | none |
 | `web` | `app-internal` + default | none | 127.0.0.1:5173 |
+
+## Phase 7: core studies (code built; real runs wait for phase 6)
+
+```
+studies/plan.yaml (frozen, SHA-256 in code) ──────────────► every study reads its parameters here
+                                                              and records the plan hash
+noise/clean.json == final ?  ── no ──► every study command refuses (gate)
+        │ yes
+        ├─► study sface-list: audit with SFace ─► noise-sface/ ─► protocols/<split>-clean-sface
+        │      (owner decisions read-only)
+        ├─► study p4: protocols/<split>[-<list>]/P4.parquet (+ hash of its P1)
+        └─► study rq1 | rq2 | rq4  on raw, clean, clean-sface
+                 └─► runs/study-<rq>-<split>-<time>/{metrics.json, report.md}
+                     verdict = the same on clean and clean-sface, else inconclusive
+```
+
+| Module | Role |
+|---|---|
+| `studies/plan.py` | loads and hash-checks `plan.yaml` |
+| `studies/common.py` | gate, list loading and checks, interval verdicts, cross-list rule, run files |
+| `studies/cross_quality.py` | RQ1 |
+| `studies/models.py` | RQ2 (accuracy, cost, face-found, Pareto) |
+| `studies/longitudinal.py` | P4 builder and RQ4 (fixed-effects slope, bins, rolling template) |
+| `studies/sensitivity.py` | the SFace-built clean list |
+| `cli_studies.py` | `bharatface study plan|sface-list|p4|rq1|rq2|rq4` |

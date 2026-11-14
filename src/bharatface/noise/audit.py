@@ -165,11 +165,13 @@ class IdentityResult:
     flags: dict[str, Any]
 
 
-def audit_identity(vectors: np.ndarray, roles: Sequence[str]) -> IdentityResult:
+def audit_identity(
+    vectors: np.ndarray, roles: Sequence[str], same_person: float = SAME_PERSON
+) -> IdentityResult:
     """Cluster one identity's photos (registration first) and derive its flags."""
     n = len(vectors)
     sim = vectors @ vectors.T
-    labels = average_linkage(sim, SAME_PERSON) if n else np.zeros(0, np.int32)
+    labels = average_linkage(sim, same_person) if n else np.zeros(0, np.int32)
     is_reg = np.array([r == "registration" for r in roles], dtype=bool)
 
     sizes = np.bincount(labels) if n else np.zeros(0, int)
@@ -205,7 +207,7 @@ def audit_identity(vectors: np.ndarray, roles: Sequence[str]) -> IdentityResult:
         "registration_mismatch": reg_mismatch,
         "mixed_folder": bool(clustered and second >= 2),
         "outlier_photos": bool(clustered and outside > 0),
-        "two_photos_disagree": bool(n == MIN_PAIR and float(sim[0, 1]) < SAME_PERSON),
+        "two_photos_disagree": bool(n == MIN_PAIR and float(sim[0, 1]) < same_person),
     }
     return IdentityResult(labels, sim_to_main, flags)
 
@@ -252,14 +254,18 @@ def _unit(v: np.ndarray) -> np.ndarray:
 
 
 def _near_duplicates(
-    ids: list[str], pids: list[str], vectors: np.ndarray, block: int = 2048
+    ids: list[str],
+    pids: list[str],
+    vectors: np.ndarray,
+    block: int = 2048,
+    threshold: float = NEAR_DUPLICATE,
 ) -> list[dict[str, Any]]:
-    """Image pairs of *different* identities with cosine >= NEAR_DUPLICATE, in blocks."""
+    """Image pairs of *different* identities with cosine >= threshold, in blocks."""
     out = []
     group = np.array(pids)
     for start in range(0, len(ids), block):
         sim = vectors[start : start + block] @ vectors.T
-        rows, cols = np.nonzero(sim >= NEAR_DUPLICATE)
+        rows, cols = np.nonzero(sim >= threshold)
         for r, c in zip(rows.tolist(), cols.tolist(), strict=True):
             i = start + r
             if c <= i or group[i] == group[c]:
@@ -272,11 +278,31 @@ def _near_duplicates(
     return out
 
 
+@dataclass(frozen=True)
+class Thresholds:
+    same_person: float = SAME_PERSON
+    near_duplicate: float = NEAR_DUPLICATE
+    same_person_pair: float = SAME_PERSON_PAIR
+
+
 def run(
-    private_root: Path, catalog: pa.Table, research: pa.Table, splits: pa.Table
+    private_root: Path,
+    catalog: pa.Table,
+    research: pa.Table,
+    splits: pa.Table,
+    *,
+    pipeline: tuple[str, str] = PIPELINE,
+    thresholds: Thresholds | None = None,
+    directory_name: str = NOISE_DIR,
 ) -> dict[str, Any]:
-    """Audit, write ``noise/{images,identities,pairs}.parquet`` + ``meta.json``."""
-    st = store.open_store(store.store_dir(private_root, *PIPELINE))
+    """Audit, write ``<directory_name>/{images,identities,pairs}.parquet`` + ``meta.json``.
+
+    The defaults are the phase-6 audit (ArcFace, ``noise/``). The phase-7
+    sensitivity analysis runs the same procedure with another model into its
+    own folder, so the phase-6 outputs are never touched.
+    """
+    t = thresholds or Thresholds()
+    st = store.open_store(store.store_dir(private_root, *pipeline))
     split_of, photos = audit_photos(catalog, research, splits, st)
     if not split_of:
         raise AuditError("no train or validation identities to audit")
@@ -291,7 +317,7 @@ def run(
             if items
             else np.zeros((0, st.vectors.shape[1]), np.float32)
         )
-        result = audit_identity(vecs, [p.role for p in items])
+        result = audit_identity(vecs, [p.role for p in items], t.same_person)
         for k, (p, label) in enumerate(zip(items, result.labels, strict=True)):
             image_rows.append(
                 {"image_id": p.image_id, "pid": pid, "role": p.role, "position": k,
@@ -312,14 +338,16 @@ def run(
     if centroids:
         cmat = np.stack(centroids)
         sim = cmat @ cmat.T
-        a_idx, b_idx = np.nonzero(np.triu(sim, k=1) >= SAME_PERSON_PAIR)
+        a_idx, b_idx = np.nonzero(np.triu(sim, k=1) >= t.same_person_pair)
         for a, b in zip(a_idx.tolist(), b_idx.tolist(), strict=True):
             pairs.append(
                 {"kind": "same_person", "pid_a": centroid_pids[a], "pid_b": centroid_pids[b],
                  "image_a": None, "image_b": None, "similarity": float(sim[a, b])}
             )  # fmt: skip
     if all_vecs:
-        pairs += _near_duplicates(all_ids, all_pids, np.concatenate(all_vecs))
+        pairs += _near_duplicates(
+            all_ids, all_pids, np.concatenate(all_vecs), threshold=t.near_duplicate
+        )
 
     in_pair = {p["pid_a"] for p in pairs} | {p["pid_b"] for p in pairs}
     for row in identity_rows:
@@ -332,7 +360,7 @@ def run(
         IDENTITIES_FILE: pa.Table.from_pylist(identity_rows, schema=IDENTITY_SCHEMA),
         PAIRS_FILE: pa.Table.from_pylist(pairs, schema=PAIR_SCHEMA),
     }
-    directory = private_root / NOISE_DIR
+    directory = private_root / directory_name
     directory.mkdir(parents=True, exist_ok=True)
     directory.chmod(0o700)
     digest = hashlib.sha256()
@@ -346,13 +374,13 @@ def run(
     summary = summarise(tables[IDENTITIES_FILE], tables[IMAGES_FILE], tables[PAIRS_FILE])
     meta = {
         "rules": RULES_VERSION,
-        "pipeline": "@".join(PIPELINE),
+        "pipeline": "@".join(pipeline),
         "model_sha256": st.meta.get("model_sha256"),
         "splits": list(AUDIT_SPLITS),
         "thresholds": {
-            "same_person": SAME_PERSON,
-            "near_duplicate": NEAR_DUPLICATE,
-            "same_person_pair": SAME_PERSON_PAIR,
+            "same_person": t.same_person,
+            "near_duplicate": t.near_duplicate,
+            "same_person_pair": t.same_person_pair,
             "min_images": MIN_IMAGES,
             "min_images_two_photo_rule": MIN_PAIR,
         },
@@ -408,8 +436,10 @@ def summarise(identities: pa.Table, images: pa.Table, pairs: pa.Table) -> dict[s
     }
 
 
-def read(private_root: Path) -> tuple[pa.Table, pa.Table, pa.Table, dict[str, Any]]:
-    directory = private_root / NOISE_DIR
+def read(
+    private_root: Path, directory_name: str = NOISE_DIR
+) -> tuple[pa.Table, pa.Table, pa.Table, dict[str, Any]]:
+    directory = private_root / directory_name
     meta_file = directory / "meta.json"
     if not meta_file.is_file():
         raise AuditError("no audit results; run 'noise audit' first")

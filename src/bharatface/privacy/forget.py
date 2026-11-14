@@ -54,6 +54,13 @@ PID_TABLE_GLOBS: tuple[tuple[str, str], ...] = (
     ("noise/exclusions.parquet", "pid"),
     ("noise/pairs.parquet", "pid_a"),
     ("noise/pairs.parquet", "pid_b"),
+    # phase 7: the SFace sensitivity audit (same tables, own folder) and the
+    # P4 longitudinal lists next to the other protocol lists
+    ("noise-sface/images.parquet", "pid"),
+    ("noise-sface/identities.parquet", "pid"),
+    ("noise-sface/exclusions.parquet", "pid"),
+    ("noise-sface/pairs.parquet", "pid_a"),
+    ("noise-sface/pairs.parquet", "pid_b"),
     ("review/queue.parquet", "pid"),
     ("review/items.parquet", "pid_a"),
     ("review/items.parquet", "pid_b"),

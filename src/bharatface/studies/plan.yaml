@@ -1,0 +1,122 @@
+# Phase 7 analysis plan: RQ1, RQ2, RQ4 (RQ7 skipped by the owner, 2026-11-14).
+#
+# Frozen on 2026-11-14, before any phase-7 number was computed on real data.
+# The code reads every parameter from this file and refuses to run if the
+# file's SHA-256 differs from PLAN_SHA256 in studies/plan.py. Changing an
+# analysis choice after seeing a result therefore leaves a visible trace:
+# both the file and the recorded hash change, and every run records the hash.
+#
+# All studies: validation split only (test is sealed until phase 11), identity
+# bootstrap with the phase-4 seed, results at FMR = 0.001, a rate reported only
+# when at least 10 errors of that kind are expected, groups under 10 people
+# written as "<10".
+
+version: studies/v1
+split: val
+bootstrap:
+  replicates: 1000
+  seed: 20261112
+  level: 0.95
+operating_point_fmr: 0.001
+
+# Lists. "clean" = minus the phase-6 ArcFace exclusions (with the owner's
+# decisions). "clean-sface" = the same audit procedure run with SFace, the
+# same owner decisions applied. Raw is always reported, never decides.
+lists:
+  report: [raw, clean, clean-sface]
+  decide: [clean, clean-sface]
+  # A verdict stands only if both decide-lists give it; otherwise the verdict
+  # is "inconclusive (depends on the cleaning model)".
+  require_final_exclusions: true
+
+# The SFace sensitivity audit: same rules as phase 6 (noise-audit/v1), with
+# the thresholds translated to SFace by one pre-stated rule.
+sface_audit:
+  pipeline: sface@scrfd
+  # same_person: SFace's own P1 comparison-level threshold at FMR 0.001 on the
+  # raw validation lists, rounded to 2 decimals - exactly how the ArcFace value
+  # 0.30 was chosen (phase-4 threshold 0.302).
+  same_person: own_p1_threshold_at_fmr_0.001
+  # same_person_pair keeps ArcFace's margin above same_person (0.50 - 0.30).
+  same_person_pair_margin: 0.20
+  # re-encoded copies of one photo score close to 1 with any model
+  near_duplicate: 0.90
+
+rq1:
+  question: >-
+    How much harder is registration-vs-punch matching than punch-vs-punch for
+    the same people?
+  hypothesis: >-
+    Cross-quality miss rate is at least 2x the same-quality miss rate at a
+    1-in-1,000 false match rate.
+  pipelines: [arcface_r50@scrfd, sface@scrfd, sface@yunet]
+  primary_pipeline: arcface_r50@scrfd
+  primary_level: end_to_end
+  # Same people on both sides: identities with a registration (P1) and at
+  # least one genuine P2 pair (punches on two different days).
+  identities: common
+  statistic: ratio  # FNMR(P1) / FNMR(P2), each at its own FMR-0.001 threshold
+  ratio_threshold: 2.0
+  rule:
+    supported: ratio interval low >= 2
+    not_supported: ratio interval high < 2
+    inconclusive: otherwise, or the same-quality miss rate is zero
+
+rq2:
+  question: >-
+    Which freely available models give the best accuracy per CPU millisecond,
+    and what does a permissive licence cost in accuracy? Does the detector
+    choice matter on tight registration crops?
+  hypothesis: >-
+    A permissively licensed pair (YuNet + SFace) is measurably worse than
+    research-only buffalo_l; the gap is larger on the cross-quality track.
+  pipelines: [arcface_r50@scrfd, sface@scrfd, sface@yunet]
+  level: end_to_end
+  # H2a: FNMR_P1(sface@yunet) - FNMR_P1(arcface_r50@scrfd) > 0
+  # H2b: that gap minus the same gap on P2 > 0 (larger on cross-quality)
+  permissive: sface@yunet
+  research_only: arcface_r50@scrfd
+  rule:
+    supported: both H2a and H2b intervals entirely above 0
+    not_supported: either interval entirely below 0
+    inconclusive: otherwise
+  # Descriptive (no hypothesis): licence cost (arcface vs sface, same crops),
+  # detector (yunet vs scrfd crops, same model), ms per image, face-found
+  # rate, and which pipelines are Pareto-optimal on (ms, FNMR_P1).
+  cost: median detector ms (phase 3) + median recogniser ms (phase 4), one thread each
+
+rq4:
+  question: Does a registration photo "age" over 8.5 months?
+  hypothesis: >-
+    Genuine similarity falls with elapsed time after controlling for quality;
+    a rolling template recovers most of the loss.
+  pipelines: [arcface_r50@scrfd, sface@scrfd]
+  primary_pipeline: arcface_r50@scrfd
+  # P4: every P1 probe of an enrolled identity, elapsed days = probe time minus
+  # the identity's earliest registration photo time. Probes taken before the
+  # registration are excluded and counted.
+  level: comparison
+  bins_days: [0, 30, 90, 180]  # [0,30) [30,90) [90,180) [180,inf)
+  min_identities_per_bin: 10
+  # H4a: slope of genuine similarity per 100 days, identity fixed effects,
+  # adjusted for probe quality. Negligible margin: a fall smaller than 0.01
+  # cosine per 100 days is treated as no ageing (genuine and impostor means
+  # are about 0.5 apart).
+  quality_covariates: [abs_yaw_proxy, abs_roll_deg, log_iod_px, scrfd_score, face_frac]
+  negligible_slope: 0.01
+  # Loss = FNMR(last estimable bin) - FNMR(first bin) at the fixed
+  # registration-only threshold (FMR 0.001 over all P4 probes).
+  # Rolling template: score = max(registration score, similarity to each of
+  # the identity's K most recent punches from strictly earlier calendar days,
+  # IST). Impostor scores use the other identity's template as it stood at the
+  # probe's day, and the rolling threshold is set on those (FMR 0.001).
+  rolling_k: 5
+  # Recovery = (FNMR_reg(last) - FNMR_roll(last)) / loss
+  recovery_threshold: 0.5
+  rule:
+    h4a_supported: adjusted slope interval high < 0
+    h4a_not_supported: adjusted slope interval low > -negligible_slope
+    h4b_testable: only if the loss interval low > 0
+    h4b_supported: recovery interval low >= 0.5
+    h4b_not_supported: recovery interval high < 0.5
+    overall: supported only if H4a and H4b are supported; not supported if H4a is not supported

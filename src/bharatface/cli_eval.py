@@ -106,10 +106,12 @@ def cmd_protocols_build(settings: Settings, args: Namespace) -> int:
     private_root = _private_root(settings)
     protocols.check_split(args.split)
     exclusions = exclusions_meta = None
-    if args.list == "clean":
+    if args.list != "raw":
         from .noise import clean
 
-        exclusions, exclusions_meta = clean.read_exclusions(private_root)
+        exclusions, exclusions_meta = clean.read_exclusions(
+            private_root, clean.EXCLUSION_DIRS[args.list]
+        )
     meta = protocols.build(
         private_root,
         catalog.read_catalog(private_root),

@@ -76,15 +76,18 @@ def check_split(split: str) -> None:
         raise ProtocolError(f"unknown split '{split}'")
 
 
-VARIANTS = ("raw", "clean")
+# raw: folders as delivered. clean: minus the phase-6 (ArcFace) exclusions.
+# clean-sface: minus the exclusions of the same audit run with SFace (phase 7
+# sensitivity analysis: is a result an artefact of which model cleaned the list?).
+VARIANTS = ("raw", "clean", "clean-sface")
 
 
 def split_dir(private_root: Path, split: str, variant: str = "raw") -> Path:
-    """``protocols/<split>`` for the raw lists, ``protocols/<split>-clean`` for clean ones."""
+    """``protocols/<split>`` for the raw lists, ``protocols/<split>-<variant>`` otherwise."""
     check_split(split)
     if variant not in VARIANTS:
         raise ProtocolError(f"unknown list variant '{variant}'")
-    return private_root / PROTOCOLS_DIR / (split if variant == "raw" else f"{split}-clean")
+    return private_root / PROTOCOLS_DIR / (split if variant == "raw" else f"{split}-{variant}")
 
 
 def ist_day(captured_ms: int | None) -> int | None:
@@ -198,10 +201,10 @@ def build(
     the exclusion hash and whether that list was provisional or final.
     """
     directory = split_dir(private_root, split, variant)
-    if variant == "clean" and exclusions is None:
+    if variant != "raw" and exclusions is None:
         raise ProtocolError("clean lists need the exclusion list")
     images = split_images(catalog, research, splits, split)
-    if variant == "clean":
+    if variant != "raw":
         images = [i for i in images if i.image_id not in exclusions]
     tables = build_tables(images)
     hashes = {name: content_hash(table) for name, table in tables.items()}
@@ -232,7 +235,7 @@ def build(
         "hashes": hashes,
         "counts": {name: _counts(name, table) for name, table in tables.items()},
     }
-    if variant == "clean":
+    if variant != "raw":
         meta["exclusions"] = {
             "sha256": (exclusions_meta or {}).get("exclusions_sha256"),
             "status": (exclusions_meta or {}).get("status"),

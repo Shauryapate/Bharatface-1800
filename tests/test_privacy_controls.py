@@ -268,3 +268,71 @@ def test_any_key_that_counts_people_is_guarded(tmp_path, payload, refused):
     file.write_text(json.dumps(payload))
     rules = export.check_file(file, file.read_bytes())
     assert bool(rules) is refused, rules
+
+
+# --- F1 (V1 privacy audit): people-count words anywhere in a key, float counts ---
+
+
+@pytest.mark.parametrize(
+    ("payload", "refused"),
+    [
+        ({"failing_identities": 3}, True),  # people word last: was allowed before F1
+        ({"training_people": 5}, True),
+        ({"projected_validation_failing_people": 5.0}, True),  # integer-valued float
+        ({"projected_validation_failing_people": 4.8}, True),  # fractional: not rounded
+        ({"identities": 3}, True),
+        ({"failing_identities": [12, 4]}, True),  # a list under the key
+        ({"failing_identities": "5"}, True),  # a count written as text
+        ({"failing_identities": "5.0"}, True),
+        ({"failing_identities": 10}, False),  # the minimum group size is allowed
+        ({"training_people": 10.0}, False),
+        ({"failing_identities": "<10"}, False),  # suppressed at source: allowed
+        ({"failing_identities": 0}, False),  # zero names nobody
+        ({"failing_identities": 0.0}, False),
+        ({"identityless": 3}, False),  # not a whole word: not a people count
+        ({"failing_identities": True}, False),  # a boolean is not a count
+        ({"failing_identities": None}, False),  # missing value: unchanged policy
+        ({"failing_identities": "n/a"}, False),  # non-numeric text: unchanged policy
+        ({"failing_identities": -3}, False),  # not a positive count: unchanged policy
+    ],
+)
+def test_people_words_anywhere_in_a_json_key_are_guarded(tmp_path, payload, refused):
+    file = tmp_path / "summary.json"
+    file.write_text(json.dumps(payload))
+    rules = export.check_file(file, file.read_bytes())
+    assert bool(rules) is refused, rules
+
+
+@pytest.mark.parametrize(
+    ("text", "refused"),
+    [
+        ("identities_total,fnmr\n42,0.02\n3,0.05\n", True),  # word at the start
+        ("fold,failing_people\n0,12\n1,4\n", True),  # word at the end
+        ("fold,failing_people\n0,12\n1,4.0\n", True),  # integer-valued float
+        ("fold,projected_failing_people\n0,4.8\n", True),  # fractional float
+        ("fold,failing_people\n0,<10\n1,12\n", False),  # suppressed text
+        ("fold,failing_people\n0,10\n1,10.0\n", False),
+        ("fold,identityless\n0,3\n", False),  # not a people-count column
+        ("fold,failing_people\n0,n/a\n1,\n", False),  # non-numeric and empty cells
+    ],
+)
+def test_people_words_anywhere_in_a_csv_column_are_guarded(tmp_path, text, refused):
+    file = tmp_path / "table.csv"
+    file.write_text(text)
+    rules = export.check_file(file, file.read_bytes())
+    assert bool(rules) is refused, rules
+
+
+def test_counts_people_matches_whole_words_only():
+    for key in (
+        "identities",
+        "n_identities",
+        "failing_identities",
+        "training_people",
+        "projected_validation_failing_people",
+        "Persons_Excluded",
+        "employee_count",
+    ):
+        assert export.counts_people(key), key
+    for key in ("identityless", "peoplehood", "rows", "fnmr", "duplicate_images"):
+        assert not export.counts_people(key), key

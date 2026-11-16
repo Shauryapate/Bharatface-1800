@@ -35,8 +35,10 @@ MIN_GROUP = 10
 MAX_BYTES = 5_000_000
 
 # Column or key names that count people. Any key containing one of these words
-# as a whole underscore-separated word is checked: "identities_without_registration"
-# counts people just as much as "n_identities" does. Checked case-insensitively.
+# as a whole underscore-separated word, anywhere in the key, is checked:
+# "identities_without_registration", "failing_identities" and "training_people"
+# count people just as much as "n_identities" does. Checked case-insensitively
+# with ``counts_people`` (a search, not a match from the start of the key).
 IDENTITY_COUNT_KEYS = re.compile(
     r"(^|_)(n_)?(identit(y|ies)|persons?|people|subjects?|employees?|pids?|ids)(_|$)",
     re.I,
@@ -69,17 +71,40 @@ class ExportResult:
         }
 
 
+# A plain decimal number written as text, as CSV cells and some JSON values are:
+# "7", "007", "+5", "5.0", "4.8", ".5", "1e1". Anything else ("<10", "n/a",
+# "nan", "1,000") is not read as a number.
+NUMERIC_TEXT = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+def counts_people(key: str) -> bool:
+    """True if ``key`` contains a people-count word anywhere, as a whole word."""
+    return bool(IDENTITY_COUNT_KEYS.search(key))
+
+
+def _as_number(value: Any) -> int | float | None:
+    """The numeric value of a count field, or None if it is not a number.
+
+    Booleans are not counts. Floats are kept as they are - a projected 4.8 or
+    5.0 people is checked without rounding. Text counts only if it is a plain
+    decimal number, so a suppressed "<10" stays allowed.
+    """
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int | float):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if NUMERIC_TEXT.fullmatch(text):
+            return float(text)
+    return None
+
+
 def _small_group_values(numbers: Iterable[Any]) -> bool:
+    """True if any value is a positive count below the minimum group size."""
     for value in numbers:
-        if isinstance(value, bool):
-            continue
-        if isinstance(value, int) and 0 < value < MIN_GROUP:
-            return True
-        if (
-            isinstance(value, str)
-            and value.strip().isdigit()
-            and 0 < int(value.strip()) < MIN_GROUP
-        ):
+        number = _as_number(value)
+        if number is not None and 0 < number < MIN_GROUP:
             return True
     return False
 
@@ -98,13 +123,13 @@ def _check_json(text: str) -> str | None:
                 if found:
                     return found
         elif isinstance(node, list):
-            if key and IDENTITY_COUNT_KEYS.match(key) and _small_group_values(node):
+            if key and counts_people(key) and _small_group_values(node):
                 return f"group smaller than {MIN_GROUP} identities in '{key}'"
             for item in node:
                 found = walk(item, key)
                 if found:
                     return found
-        elif key and IDENTITY_COUNT_KEYS.match(key) and _small_group_values([node]):
+        elif key and counts_people(key) and _small_group_values([node]):
             return f"group smaller than {MIN_GROUP} identities in '{key}'"
         return None
 
@@ -115,7 +140,7 @@ def _check_csv(text: str) -> str | None:
     reader = csv.DictReader(io.StringIO(text))
     if not reader.fieldnames:
         return None
-    guarded = [name for name in reader.fieldnames if name and IDENTITY_COUNT_KEYS.match(name)]
+    guarded = [name for name in reader.fieldnames if name and counts_people(name)]
     for row in reader:
         for name in guarded:
             if _small_group_values([row.get(name)]):

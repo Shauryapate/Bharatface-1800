@@ -30,7 +30,19 @@ jobs:
           ruff format --check .
       - name: Tests
         run: pytest -p no:cacheprovider --cov
+
+  # Independent of the python job: a lint or test failure never skips it.
+  # Standard library only, so no dependencies are installed.
+  privacy-guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
       - name: Privacy guard (tracked files)
+        env:
+          PYTHONPATH: src
         run: python -m bharatface.privacy.guard --tracked
 
   frontend:

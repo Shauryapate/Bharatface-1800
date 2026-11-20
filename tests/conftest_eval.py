@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+from conftest_data import synthetic_pid
 
 from bharatface.store import embeddings as store
 
@@ -34,7 +35,7 @@ def make_world(
     pids = {"val": [], "train": [], "test": []}
     for split, n in (("val", val), ("train", train), ("test", test)):
         for k in range(n):
-            pid = f"{split[:2]}{k:03d}pid"
+            pid = synthetic_pid("e", split, k)
             pids[split].append(pid)
             splits.append({"pid": pid, "split": split, "bucket": k})
             images = [("registration", 0)]

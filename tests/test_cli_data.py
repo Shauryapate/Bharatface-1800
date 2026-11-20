@@ -14,6 +14,7 @@ from conftest_data import make_corpus
 
 from bharatface.cli import main
 from bharatface.data import catalog, pseudonymise, qa_labels, research_set, splits
+from bharatface.privacy import access_log
 
 
 @pytest.fixture
@@ -170,7 +171,10 @@ def test_forget_is_a_dry_run_by_default(lab):
     assert code == 0
     assert payload["dry_run"] is False
     assert catalog.read_catalog(private).num_rows == 65
-    assert len(payload["pid_prefix"]) == 4
+    assert "pid_prefix" not in payload
+    assert len(payload["event_id"]) == 8
+    pid = pseudonymise.Pseudonymiser.from_private_root(private, create=False).pid(facts["ids"][0])
+    assert payload["event_id"] not in pid
 
 
 def test_export_gate_through_the_cli(lab, tmp_path):
@@ -187,6 +191,41 @@ def test_export_gate_through_the_cli(lab, tmp_path):
     code, payload = run("export", str(source), str(destination))
     assert code == 1
     assert any("smaller than 10" in r["rule"] for r in payload["refused"])
+
+
+def test_export_without_a_catalogue_reports_the_skipped_check(lab, tmp_path):
+    run = lab["run"]
+    run("init-private")
+    source, destination = tmp_path / "out", tmp_path / "public"
+    source.mkdir()
+    (source / "metrics.json").write_text('{"n_identities": 1800}')
+    code, payload = run("export", str(source), str(destination))
+    assert code == 0 and payload["known_id_check"] == "skipped: no catalogue"
+    assert access_log.read(lab["private"])[-1]["details"]["known_id_check"] == (
+        "skipped: no catalogue"
+    )
+
+
+@pytest.mark.parametrize("column", ["pid", "image_id"])
+def test_export_refuses_a_catalogue_id_and_never_prints_it(lab, tmp_path, capsys, column):
+    run, private = lab["run"], lab["private"]
+    run("init-private")
+    run("catalog", "build", "--quiet")
+    value = catalog.read_catalog(private).column(column)[0].as_py()
+    source, destination = tmp_path / "out", tmp_path / "public"
+    source.mkdir()
+    (source / "metrics.json").write_text('{"n_identities": 1800}')
+    (source / "notes.md").write_text(f"worst case: {value[:10]}\n")
+    code = main(["export", str(source), str(destination)])
+    out = capsys.readouterr()
+    payload = json.loads(out.out)
+    assert code == 1 and payload["known_id_check"] == "applied"
+    assert payload["refused"] == [
+        {"file": "notes.md", "rule": "known identifier in content or name"}
+    ]
+    assert not destination.exists()
+    assert value[:8] not in out.out + out.err
+    assert value[:8] not in (private / "access.log").read_text()
 
 
 def test_catalog_build_is_idempotent(lab):

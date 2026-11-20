@@ -20,6 +20,14 @@ from bharatface.vision import alignment, report
 from bharatface.vision.align import ARCFACE_TEMPLATE
 from bharatface.vision.detect import Face
 
+
+# Synthetic pids in the pseudonymiser's format (16 lowercase hex), which forget requires (F1).
+def _pid(p: int) -> str:
+    return f"{p:016x}"
+
+
+PID0 = _pid(0)
+
 # --------------------------------------------------------------------- fakes
 
 
@@ -76,7 +84,7 @@ def lab(tmp_path):
             rows.append(
                 {
                     "image_id": image_id,
-                    "pid": f"pid{p}",
+                    "pid": _pid(p),
                     "role": role,
                     "rel_path": rel,
                     "usable": True,
@@ -85,7 +93,7 @@ def lab(tmp_path):
             if i < 3:
                 research.append({"image_id": image_id})
     rows.append(
-        {"image_id": "img-dup", "pid": "pid0", "role": "punch", "rel_path": "x", "usable": False}
+        {"image_id": "img-dup", "pid": PID0, "role": "punch", "rel_path": "x", "usable": False}
     )
     return {
         "dataset": dataset,
@@ -170,7 +178,7 @@ def test_full_run_writes_parts_rows_and_crops(lab):
     assert len(ok["scrfd_landmarks"]) == 10
     assert ok["align_residual"] == pytest.approx(0.0, abs=1e-3)
 
-    crop = alignment.crop_path(lab["private"], "pid0", "img-p0-1", "scrfd")
+    crop = alignment.crop_path(lab["private"], PID0, "img-p0-1", "scrfd")
     assert report.png_header(crop) == (112, 112, 2)
     assert crop.stat().st_mode & 0o077 == 0  # owner-only
     assert crop.parent.stat().st_mode & 0o077 == 0
@@ -183,7 +191,7 @@ def test_secondary_detector_writes_its_own_crops(lab):
     assert row["yunet_run"] and row["yunet_found"] and row["crop_yunet"]
     assert row["detectors_iou"] == pytest.approx(1.0)
     assert row["detectors_nme"] == pytest.approx(0.0)
-    assert alignment.crop_path(lab["private"], "pid0", "img-p0-1", "yunet").is_file()
+    assert alignment.crop_path(lab["private"], PID0, "img-p0-1", "yunet").is_file()
 
 
 # --------------------------------------------------------------------- resume
@@ -258,7 +266,7 @@ def _check(lab):
         lab["private"],
         alignment.read_parts(lab["private"]),
         expected,
-        {f"pid{p}" for p in range(5)},
+        {_pid(p) for p in range(5)},
     )
 
 
@@ -286,8 +294,8 @@ def test_check_reports_an_unfinished_stage_as_a_note(lab):
 
 def test_check_catches_missing_and_corrupt_crops(lab):
     _run(lab)
-    alignment.crop_path(lab["private"], "pid0", "img-p0-1", "scrfd").unlink()
-    alignment.crop_path(lab["private"], "pid0", "img-p0-2", "scrfd").write_bytes(b"truncated")
+    alignment.crop_path(lab["private"], PID0, "img-p0-1", "scrfd").unlink()
+    alignment.crop_path(lab["private"], PID0, "img-p0-2", "scrfd").write_bytes(b"truncated")
     result = _check(lab)
     assert _by_name(result)["crops_present"]["count"] == 2
     assert result["overall"] == "problem"
@@ -296,13 +304,13 @@ def test_check_catches_missing_and_corrupt_crops(lab):
 def test_check_catches_wrong_crop_size(lab):
     _run(lab)
     bad = np.zeros((100, 112, 3), np.uint8)
-    cv2.imwrite(str(alignment.crop_path(lab["private"], "pid0", "img-p0-1", "scrfd")), bad)
+    cv2.imwrite(str(alignment.crop_path(lab["private"], PID0, "img-p0-1", "scrfd")), bad)
     assert _by_name(_check(lab))["crops_112x112_rgb"]["count"] == 1
 
 
 def test_check_notes_orphan_crops_and_flags_unknown_identities(lab):
     _run(lab)
-    (lab["private"] / "crops" / "pid0" / "stray_scrfd.png").write_bytes(b"x")
+    (lab["private"] / "crops" / PID0 / "stray_scrfd.png").write_bytes(b"x")
     (lab["private"] / "crops" / "stranger").mkdir()
     named = _by_name(_check(lab))
     assert named["orphan_crops"]["verdict"] == "note"
@@ -323,9 +331,9 @@ def test_forget_removes_alignment_rows_and_crops(lab):
     _run(lab)
     _run(lab, stage="3b")
     alignment.merge(lab["private"])
-    result = forget.forget(lab["private"], "pid0", confirm=True)
+    result = forget.forget(lab["private"], PID0, confirm=True)
     assert result.rows_removed["detections.parquet"] == 5
     assert result.rows_removed["alignment/*/part-*.parquet"] == 5
-    assert not (lab["private"] / "crops" / "pid0").exists()
+    assert not (lab["private"] / "crops" / PID0).exists()
     remaining = alignment.read_parts(lab["private"]).column("pid").to_pylist()
-    assert "pid0" not in remaining and len(remaining) == 20
+    assert PID0 not in remaining and len(remaining) == 20

@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+from conftest_data import synthetic_pid
 
 from bharatface.noise import clean
 from bharatface.protocols import build as protocols
@@ -51,7 +52,7 @@ def make_study_world(
     cat, research, split_rows = [], [], []
     for split, n in (("val", val), ("train", train), ("test", test)):
         for k in range(n):
-            pid = f"{split[:2]}{k:03d}x"
+            pid = synthetic_pid("d", split, k)
             split_rows.append({"pid": pid, "split": split, "bucket": k})
             images = []
             if not (split == "val" and k >= n - no_registration):

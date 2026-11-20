@@ -183,6 +183,10 @@ def test_export_copies_when_everything_passes(tmp_path):
 
 # --------------------------------------------------------------------- forget
 
+# Synthetic pids in the pseudonymiser's format (16 lowercase hex), which forget requires (F1).
+TARGET = "0123456789abcdef"
+NOBODY = "fedcba9876543210"
+
 
 def _tables(private, pid: str) -> None:
     for name, column in forget.PID_TABLES:
@@ -191,12 +195,12 @@ def _tables(private, pid: str) -> None:
 
 
 def test_forget_dry_run_changes_nothing(private):
-    _tables(private, "target")
-    crops = private / "crops" / "target"
+    _tables(private, TARGET)
+    crops = private / "crops" / TARGET
     crops.mkdir(parents=True)
     (crops / "0.npy").write_bytes(b"x" * 100)
 
-    result = forget.forget(private, "target")
+    result = forget.forget(private, TARGET)
     assert result.dry_run is True
     assert result.total_rows == len(forget.PID_TABLES)
     assert result.files_removed == 1
@@ -205,17 +209,17 @@ def test_forget_dry_run_changes_nothing(private):
 
 
 def test_forget_with_confirm_removes_rows_and_files(private):
-    _tables(private, "target")
-    crops = private / "crops" / "target"
+    _tables(private, TARGET)
+    crops = private / "crops" / TARGET
     crops.mkdir(parents=True)
     (crops / "0.npy").write_bytes(b"x" * 100)
 
-    result = forget.forget(private, "target", confirm=True)
+    result = forget.forget(private, TARGET, confirm=True)
     assert result.dry_run is False
     assert not crops.exists()
     for name, column in forget.PID_TABLES:
         values = pq.read_table(private / name).column(column).to_pylist()
-        assert "target" not in values
+        assert TARGET not in values
         assert len(values) == 2
 
 
@@ -225,29 +229,45 @@ def test_forget_logs_without_the_pid(private):
     entries = access_log.read(private)
     text = json.dumps(entries)
     assert "abcdef0123456789" not in text
+    assert "abcd" not in text  # not even a prefix of the pid (A107)
     assert entries[-1]["action"] == "forget"
-    assert entries[-1]["details"]["pid_prefix"] == "abcd"
+    assert "pid_prefix" not in entries[-1]["details"]
+
+
+def test_forget_event_id_is_random_and_links_output_to_log(private):
+    _tables(private, "abcdef0123456789")
+    first = forget.forget(private, "abcdef0123456789")
+    second = forget.forget(private, "abcdef0123456789")
+    assert first.event_id != second.event_id
+    for result in (first, second):
+        assert len(result.event_id) == forget.EVENT_CHARS
+        assert set(result.event_id) <= set(forget.EVENT_ALPHABET)
+        assert not set(result.event_id) & set("0123456789abcdef")
+        assert result.as_dict()["event_id"] == result.event_id
+        assert "pid_prefix" not in result.as_dict()
+    logged = [e["details"]["event_id"] for e in access_log.read(private)]
+    assert logged == [first.event_id, second.event_id]  # never redacted by the log
 
 
 def test_forget_touches_only_the_private_folder(private, tmp_path):
     outside = tmp_path / "dataset" / "batch1"
     outside.mkdir(parents=True)
     (outside / "keep.jpeg").write_bytes(b"raw data")
-    _tables(private, "target")
-    forget.forget(private, "target", confirm=True)
+    _tables(private, TARGET)
+    forget.forget(private, TARGET, confirm=True)
     assert (outside / "keep.jpeg").is_file()
 
 
 def test_forget_on_an_unknown_pid_is_a_no_op(private):
-    _tables(private, "target")
-    result = forget.forget(private, "nobody", confirm=True)
+    _tables(private, TARGET)
+    result = forget.forget(private, NOBODY, confirm=True)
     assert result.total_rows == 0
     assert result.files_removed == 0
 
 
 def test_forget_requires_the_private_folder(tmp_path):
     with pytest.raises(FileNotFoundError):
-        forget.forget(tmp_path / "missing", "target")
+        forget.forget(tmp_path / "missing", TARGET)
 
 
 @pytest.mark.parametrize(
@@ -336,3 +356,99 @@ def test_counts_people_matches_whole_words_only():
         assert export.counts_people(key), key
     for key in ("identityless", "peoplehood", "rows", "fnmr", "duplicate_images"):
         assert not export.counts_people(key), key
+
+
+# ------------------------------------------------------------- identifiers (F4)
+
+PID = "abcdef0123456789"
+IMAGE = "0f1e2d3c4b5a6978"
+KNOWN = export.KnownIds([PID, IMAGE])
+
+
+@pytest.mark.parametrize("key", sorted(export.IDENTIFIER_KEYS))
+def test_identifier_key_in_json_is_refused(tmp_path, key):
+    f = tmp_path / "rows.json"
+    f.write_text(json.dumps({"rows": [{key: "anything", "fnmr": 0.1}]}))
+    assert any("identifier key" in r for r in export.check_file(f, f.read_bytes()))
+
+
+@pytest.mark.parametrize("key", ["PID", " image_id ", "Pid_A"])
+def test_identifier_key_match_ignores_case_and_spaces(tmp_path, key):
+    f = tmp_path / "rows.json"
+    f.write_text(json.dumps({key: 1}))
+    assert export.check_file(f, f.read_bytes())
+
+
+@pytest.mark.parametrize("column", sorted(export.IDENTIFIER_KEYS))
+def test_identifier_column_in_csv_is_refused(tmp_path, column):
+    f = tmp_path / "rows.csv"
+    f.write_text(f"{column},fnmr\nx,0.1\n")
+    assert any("identifier column" in r for r in export.check_file(f, f.read_bytes()))
+
+
+@pytest.mark.parametrize(
+    "key", ["image_ids_unique", "unknown_pid", "pids_total", "image", "pid_count", "n_images"]
+)
+def test_similar_key_names_are_not_identifier_keys(tmp_path, key):
+    f = tmp_path / "m.json"
+    f.write_text(json.dumps({key: 1800}))
+    assert export.check_file(f, f.read_bytes()) == []
+
+
+@pytest.mark.parametrize("suffix", [".json", ".csv", ".md", ".txt", ".yaml"])
+@pytest.mark.parametrize("value", [PID, IMAGE, PID[:8], PID[:12], IMAGE.upper()])
+def test_known_id_or_prefix_in_content_is_refused(tmp_path, suffix, value):
+    f = tmp_path / f"out{suffix}"
+    body = {
+        ".json": json.dumps({"note": f"see {value}"}),
+        ".csv": f"label,fnmr\n{value},0.1\n",
+    }.get(suffix, f"worst case was {value} today\n")
+    f.write_text(body)
+    rules = export.check_file(f, f.read_bytes(), KNOWN)
+    assert "known identifier in content or name" in rules
+    assert all(value.lower() not in r.lower() for r in rules)  # never names the value
+
+
+def test_known_id_in_the_file_name_is_refused(tmp_path):
+    f = tmp_path / f"case-{PID[:10]}.md"
+    f.write_text("aggregate only\n")
+    assert "known identifier in content or name" in export.check_file(f, f.read_bytes(), KNOWN)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "manifest_hash: 9a8b7c6d5e4f3a2b\n",  # 16 hex, not an id: no blanket rule
+        f"plan sha256 {'ab' * 32}\n",  # 64-hex digest
+        f"plan sha256 {PID}{'0' * 48}\n",  # an id inside a longer hex run
+        f"short {PID[:7]}\n",  # below the 8-character minimum
+        "deadbeef cafebabe faceface\n",  # hex-looking words, unknown
+        "FNMR 3.2 % at FMR 1e-3 on 1,800 identities\n",
+        f"{PID[:8]}0\n",  # 9 characters that are not a prefix of any id
+    ],
+)
+def test_text_that_is_not_a_known_id_is_allowed(tmp_path, text):
+    f = tmp_path / "notes.md"
+    f.write_text(text)
+    assert export.check_file(f, f.read_bytes(), KNOWN) == []
+
+
+def test_without_known_ids_only_the_name_rules_apply(tmp_path):
+    f = tmp_path / "notes.md"
+    f.write_text(f"worst case was {PID}\n")
+    assert export.check_file(f, f.read_bytes()) == []
+
+
+def test_known_ids_never_shows_its_values():
+    assert PID not in repr(KNOWN) and IMAGE not in repr(KNOWN) and len(KNOWN) == 2
+    assert len(export.KnownIds(["", None, "abc"])) == 0  # too short to match safely
+
+
+def test_export_with_a_known_id_copies_nothing(tmp_path):
+    source, destination = tmp_path / "out", tmp_path / "public"
+    source.mkdir()
+    (source / "ok.json").write_text('{"n_identities": 1800}')
+    (source / "leak.md").write_text(f"one bad photo: {IMAGE}\n")
+    result = export.export(source, destination, KNOWN)
+    assert not result.ok and not destination.exists()
+    assert [r.file for r in result.refused] == ["leak.md"]

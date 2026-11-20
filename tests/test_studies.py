@@ -437,7 +437,9 @@ def test_sface_list_leaves_phase6_untouched_and_applies_owner_decisions(tmp_path
     excluded = set(
         pq.read_table(root / "noise-sface" / "exclusions.parquet").column("image_id").to_pylist()
     )
-    planted_val = {i for i in wrong if i.startswith("im-va")}
+    val = {r["pid"] for r in world["splits"].to_pylist() if r["split"] == "val"}
+    pid_of = {r["image_id"]: r["pid"] for r in cat}
+    planted_val = {i for i in wrong if pid_of[i] in val}
     assert planted_val & excluded  # SFace also catches planted wrong-person photos
     tables, meta = protocols.load(root, "val", "clean-sface")
     assert (

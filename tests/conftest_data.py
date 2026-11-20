@@ -20,6 +20,19 @@ from pathlib import Path
 BASE_MS = 1_740_000_000_000  # 2025-02-19, inside the corpus's real window
 DAY_MS = 86_400_000
 
+# F1: forget accepts only the pseudonymiser's format, 16 lowercase hex characters,
+# so synthetic pids use it too: builder tag, split code, padding, index in hex.
+# The split codes keep the old sort order (test < train < val), and digit runs stay short.
+_SPLIT_CODE = {"test": "b", "train": "c", "val": "d"}
+
+
+def synthetic_pid(tag: str, split: str, k: int) -> str:
+    """A unique, valid synthetic pid; ``tag`` is one hex letter per fixture builder."""
+    if len(tag) != 1 or tag not in "abcdef" or not 0 <= k < 0x1000:
+        raise ValueError("tag must be one hex letter and k below 4096")
+    return f"{tag}{_SPLIT_CODE[split]}{'a' * 11}{k:03x}"
+
+
 SHEET_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{rows}
 </sheetData></worksheet>"""

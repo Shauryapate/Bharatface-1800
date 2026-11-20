@@ -120,7 +120,7 @@ def test_queue_and_item_are_blinded(client, root):
     for image_id in images.column("image_id").to_pylist():
         assert image_id not in blob
     for pid in identities.column("pid").to_pylist():
-        assert pid not in blob  # only an 8-character prefix is shown
+        assert pid[:8] not in blob  # no part of a pid is shown (A107)
 
 
 def test_item_shape(client, root):
@@ -133,7 +133,7 @@ def test_item_shape(client, root):
         "Person B",
     ]
     assert item["verdicts"] == list(review.VERDICTS["pair"])
-    assert all(len(s["code"]) == 8 for s in item["sides"])
+    assert all(set(s) == {"label", "photos"} for s in item["sides"])  # no per-person code
     urls = [p["url"] for s in item["sides"] for p in s["photos"]]
     assert urls[0] == f"/api/v1/review/items/{number}/photos/0"
     assert client.get("/api/v1/review/items/9999").status_code == 404

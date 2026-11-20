@@ -65,7 +65,11 @@ def create(root: Path, *, identities: int = 40, punches: int = 8, seed: int = 7)
     rng = np.random.default_rng(seed)
     directions = rng.normal(size=(identities + 2, DIM))
     directions /= np.linalg.norm(directions, axis=1, keepdims=True)
-    pids = [f"sbx{k:03d}{'abcdefgh'[k % 8]}fakeid" for k in range(identities)]
+    # F1: a pid is the pseudonymiser's format (16 lowercase hex) or forget refuses it.
+    # "5bfa4e" ("sandbox fake") marks every sandbox pid; the index keeps them unique.
+    if not 0 < identities <= 0x1000:
+        raise ValueError("the sandbox holds 1 to 4096 identities")
+    pids = [f"5bfa4e{'a' * 7}{k:03x}" for k in range(identities)]
 
     # planted problems: who really appears in each photo
     planted = {

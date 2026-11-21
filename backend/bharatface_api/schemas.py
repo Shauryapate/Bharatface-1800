@@ -61,7 +61,6 @@ class ReviewPhoto(BaseModel):
 
 class ReviewSide(BaseModel):
     label: str
-    code: str  # first characters of the pseudonymous id; never an employee id
     photos: list[ReviewPhoto]
 
 

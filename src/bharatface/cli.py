@@ -202,7 +202,7 @@ def _add_study_commands(sub) -> None:
     from . import cli_studies
     from .protocols.build import ALLOWED_SPLITS
 
-    study = sub.add_parser("study", help="core studies RQ1, RQ2, RQ4 (phase 7)")
+    study = sub.add_parser("study", help="studies RQ1, RQ2, RQ4 (phase 7), RQ3, RQ6")
     study_sub = study.add_subparsers(dest="study_command", required=True)
     study_sub.add_parser("plan", help="the frozen analysis plan and its hash").set_defaults(
         func=cli_studies.cmd_study_plan
@@ -227,6 +227,70 @@ def _add_study_commands(sub) -> None:
         p.add_argument("--seed", type=int, help="default: the plan's")
         p.add_argument("--quiet", action="store_true", help="no progress on stderr")
         p.set_defaults(func=func)
+    _add_rq3_commands(sub, study_sub, split_help)
+    _add_rq6_commands(sub, study_sub, split_help)
+
+
+def _add_rq3_commands(sub, study_sub, split_help: str) -> None:
+    """Phase-8 commands (RQ3): quality plan / features / fit, and 'study rq3'."""
+    from . import cli_quality
+
+    quality = sub.add_parser("quality", help="image-quality features and models (phase 8)")
+    quality_sub = quality.add_subparsers(dest="quality_command", required=True)
+    quality_sub.add_parser("plan", help="the frozen RQ3 plan and its hash").set_defaults(
+        func=cli_quality.cmd_quality_plan
+    )
+    feats = quality_sub.add_parser("features", help="tabulate probe quality features")
+    feats.add_argument("--split", required=True, help=split_help)
+    feats.set_defaults(func=cli_quality.cmd_quality_features)
+    fit = quality_sub.add_parser("fit", help="fit and freeze the quality models (train only)")
+    fit.add_argument("--split", default="train", help="train (val and test are refused)")
+    fit.add_argument("--lists", help="comma-separated; default: the plan's lists")
+    fit.add_argument("--bootstrap", type=int, help="replicates; default: the plan's")
+    fit.add_argument("--seed", type=int, help="default: the plan's")
+    fit.add_argument("--quiet", action="store_true", help="no progress on stderr")
+    fit.set_defaults(func=cli_quality.cmd_quality_fit)
+
+    rq3 = study_sub.add_parser("rq3", help="learned quality vs blur and detector confidence")
+    rq3.add_argument("--split", default="val", help=split_help)
+    rq3.add_argument("--lists", help="comma-separated; default: the plan's lists")
+    rq3.add_argument("--bootstrap", type=int, help="replicates; default: the plan's")
+    rq3.add_argument("--seed", type=int, help="default: the plan's")
+    rq3.add_argument("--quiet", action="store_true", help="no progress on stderr")
+    rq3.set_defaults(func=cli_quality.cmd_study_rq3)
+
+
+def _add_rq6_commands(sub, study_sub, split_help: str) -> None:
+    """Phase-9 commands (RQ6): fusion plan / fit, and 'study rq6'."""
+    from . import cli_fusion
+
+    fusion = sub.add_parser("fusion", help="calibration and quality-aware fusion (phase 9)")
+    fusion_sub = fusion.add_subparsers(dest="fusion_command", required=True)
+    fusion_sub.add_parser("plan", help="the frozen RQ6 plan and the appendix state").set_defaults(
+        func=cli_fusion.cmd_fusion_plan
+    )
+    emb = fusion_sub.add_parser("embed", help="build the training-only stores (train only)")
+    emb.add_argument("--split", default="train", help="train (val and test are refused)")
+    emb.add_argument(
+        "--pipelines", help="comma-separated, e.g. sface@scrfd; default: every configured pipeline"
+    )
+    emb.add_argument("--quiet", action="store_true", help="no progress on stderr")
+    emb.set_defaults(func=cli_fusion.cmd_fusion_embed)
+    fit = fusion_sub.add_parser("fit", help="fit and freeze the RQ6 models (train only)")
+    fit.add_argument("--split", default="train", help="train (val and test are refused)")
+    fit.add_argument("--lists", help="comma-separated; default: the plan's lists")
+    fit.add_argument("--bootstrap", type=int, help="replicates; default: the plan's")
+    fit.add_argument("--seed", type=int, help="default: the plan's")
+    fit.add_argument("--quiet", action="store_true", help="no progress on stderr")
+    fit.set_defaults(func=cli_fusion.cmd_fusion_fit)
+
+    rq6 = study_sub.add_parser("rq6", help="calibration and fusion vs the cosine baseline")
+    rq6.add_argument("--split", default="val", help=split_help)
+    rq6.add_argument("--lists", help="comma-separated; default: the plan's lists")
+    rq6.add_argument("--bootstrap", type=int, help="replicates; default: the plan's")
+    rq6.add_argument("--seed", type=int, help="default: the plan's")
+    rq6.add_argument("--quiet", action="store_true", help="no progress on stderr")
+    rq6.set_defaults(func=cli_fusion.cmd_study_rq6)
 
 
 def _add_noise_commands(sub) -> None:

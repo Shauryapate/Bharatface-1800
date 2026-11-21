@@ -297,8 +297,8 @@ Plus: dataset-style filenames in content, and id-like numbers in file names.
 default**. With `--confirm` it rewrites every pid-keyed table without that pid
 (atomic, mode `600`) and removes `crops/<pid>`, `embeddings/<pid>` and the
 other per-identity folders. It resolves every target and refuses anything
-outside the private folder, so the raw dataset cannot be reached. It logs the
-first 4 characters of the pid and the counts removed. The CLI accepts
+outside the private folder, so the raw dataset cannot be reached. It logs a
+random event id (not derived from the pid) and the counts removed. The CLI accepts
 `--employee-id` and hashes it in memory at once, so nobody has to look up a pid.
 
 ### 4.11 CLI (`cli_data.py`)

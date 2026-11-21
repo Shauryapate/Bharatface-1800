@@ -2,11 +2,13 @@
 
 Every route needs a session. What is sent, and what is deliberately not:
 
-* sent: item numbers, item kind (identity / pair), a short pseudonymous code,
-  photo roles (registration / punch), photo URLs by *position*, the allowed
-  verdicts, the latest decision;
+* sent: item numbers, item kind (identity / pair), photo roles
+  (registration / punch), photo URLs by *position*, the allowed verdicts, the
+  latest decision;
 * **never sent**: why an item is in the queue, which photos the audit doubted,
-  whether an item is a control, employee ids, image ids, file paths.
+  whether an item is a control, any part of a pid, employee ids, image ids,
+  file paths. No per-person code either: a stable one would let a reviewer see
+  that one person appears in several items, which hints at why they were queued.
 
 Photos are the 112x112 aligned crops from phase 3, served as PNG bytes with
 ``no-store``; they are addressed by (item, position), so no image id or path
@@ -41,7 +43,6 @@ QUESTIONS = {
     "Mark any photo that shows someone else.",
     "pair": "Are Person A and Person B the same person?",
 }
-CODE_LENGTH = 8
 
 
 def _queue(request: Request) -> review.Queue:
@@ -86,12 +87,10 @@ def item(number: int, request: Request) -> ReviewItem:
         rows = [(k, p) for k, p in enumerate(photos) if p["side"] == side]
         if not rows:
             continue
-        pid = rows[0][1]["pid"]
         label = "Person A" if side == "a" else "Person B"
         sides.append(
             ReviewSide(
                 label=label if meta["kind"] == "pair" else "Person",
-                code=pid[:CODE_LENGTH],
                 photos=[
                     ReviewPhoto(
                         index=k, role=p["role"], url=f"/api/v1/review/items/{number}/photos/{k}"

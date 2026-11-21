@@ -15,7 +15,8 @@ deployment requirements. Approved by the owner on 2026-11-11.
 | 5 Public-data sanity check | optional — needs licence review and download approval | — |
 | 6 Noise audit & secure review interface | **built and run; waiting for the owner's review** | `phases/PHASE_06_NOISE_AUDIT_REVIEW.md` |
 | 7 Core studies | **code built and tested on synthetic data only** (RQ1, RQ2, RQ4 + SFace clean-list sensitivity; RQ7 skipped by the owner). Real runs wait for phase 6 and the owner's approval | `phases/PHASE_07_CORE_STUDIES.md` |
-| 8 – 17 | planned | — |
+| 8 Quality study (RQ3) | **plan frozen (precision appendix pending); code built and tested on synthetic data only.** No real-data step has run; each needs the owner's approval | `phases/PHASE_08_QUALITY_STUDY.md` |
+| 9 – 17 | planned | — |
 
 Measured numbers that supersede estimates below: research set **21,791**
 images (estimate ~21,800); **1,797** identities (1,800 folders); split

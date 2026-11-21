@@ -15,6 +15,12 @@ binary are refused by extension *and* by content sniffing, so renaming
 Every integer in a column whose name counts identities is checked, and a value
 between 1 and 9 refuses the file. Zero is allowed — it names nobody.
 
+**Identifiers.** A JSON key or CSV column named exactly like a per-person or
+per-photo id column (``pid``, ``image_id`` ...) refuses the file, whatever it
+holds. Given the catalogue's ids, any hex run of 8 to 16 characters that is a
+known pid or image id, or a prefix of one, refuses the file too. The ids are
+held in memory only and a refusal never names the matched value.
+
 The gate never repairs a file. It refuses, names the rule, and leaves the
 decision to a human.
 """
@@ -45,6 +51,15 @@ IDENTITY_COUNT_KEYS = re.compile(
 )
 
 ID_LIKE = re.compile(r"(?<!\d)\d{4,12}(?!\d)")
+
+# Column and key names that hold one person's or one photo's id.
+IDENTIFIER_KEYS = frozenset({"pid", "pid_a", "pid_b", "image_id", "image_a", "image_b"})
+
+# A known id is matched from this many leading characters up to its full length.
+# Not a blanket pattern rule: a hex run refuses a file only if it is (a prefix
+# of) an id in the catalogue, so digests such as a manifest hash pass.
+KNOWN_PREFIX = 8
+HEX_RUN = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{8,16}(?![0-9a-fA-F])")
 IMAGE_NAME = re.compile(r"(?:punch_photo|profile)_\d{10,}_\d{3,}", re.I)
 
 
@@ -69,6 +84,31 @@ class ExportResult:
             "refused": [{"file": r.file, "rule": r.rule} for r in self.refused],
             "passed": self.ok,
         }
+
+
+class KnownIds:
+    """The catalogue's pids and image ids, for matching only. Never printed."""
+
+    def __init__(self, ids: Iterable[str]) -> None:
+        self._by_prefix: dict[str, set[str]] = {}
+        for value in ids:
+            if value and len(value) >= KNOWN_PREFIX:
+                value = value.lower()
+                self._by_prefix.setdefault(value[:KNOWN_PREFIX], set()).add(value)
+
+    def __len__(self) -> int:
+        return sum(len(v) for v in self._by_prefix.values())
+
+    def __repr__(self) -> str:
+        return f"KnownIds({len(self)} ids)"
+
+    def found_in(self, text: str) -> bool:
+        for match in HEX_RUN.finditer(text):
+            token = match.group().lower()
+            candidates = self._by_prefix.get(token[:KNOWN_PREFIX])
+            if candidates and any(value.startswith(token) for value in candidates):
+                return True
+        return False
 
 
 # A plain decimal number written as text, as CSV cells and some JSON values are:
@@ -119,6 +159,8 @@ def _check_json(text: str) -> str | None:
         if isinstance(node, dict):
             for k, v in node.items():
                 k = str(k)
+                if k.strip().lower() in IDENTIFIER_KEYS:
+                    return f"identifier key '{k.strip().lower()}'"
                 found = walk(v, k)
                 if found:
                     return found
@@ -140,6 +182,9 @@ def _check_csv(text: str) -> str | None:
     reader = csv.DictReader(io.StringIO(text))
     if not reader.fieldnames:
         return None
+    for name in reader.fieldnames:
+        if name and name.strip().lower() in IDENTIFIER_KEYS:
+            return f"identifier column '{name.strip().lower()}'"
     guarded = [name for name in reader.fieldnames if name and counts_people(name)]
     for row in reader:
         for name in guarded:
@@ -148,7 +193,7 @@ def _check_csv(text: str) -> str | None:
     return None
 
 
-def check_file(path: Path, data: bytes) -> list[str]:
+def check_file(path: Path, data: bytes, known: KnownIds | None = None) -> list[str]:
     """Return the rules this file breaks. Empty list means it may be exported."""
     rules: list[str] = []
     suffix = path.suffix.lower()
@@ -165,6 +210,8 @@ def check_file(path: Path, data: bytes) -> list[str]:
         rules.append("dataset image filename in content or name")
     if ID_LIKE.search(path.name):
         rules.append("identifier-like number in the file name")
+    if known is not None and (known.found_in(text) or known.found_in(path.name)):
+        rules.append("known identifier in content or name")
 
     if suffix == ".json":
         found = _check_json(text)
@@ -177,7 +224,7 @@ def check_file(path: Path, data: bytes) -> list[str]:
     return rules
 
 
-def gate(files: Sequence[Path], root: Path) -> ExportResult:
+def gate(files: Sequence[Path], root: Path, known: KnownIds | None = None) -> ExportResult:
     allowed: list[str] = []
     refused: list[Refusal] = []
     for file in files:
@@ -187,7 +234,7 @@ def gate(files: Sequence[Path], root: Path) -> ExportResult:
         except OSError:
             refused.append(Refusal(rel, "unreadable"))
             continue
-        rules = check_file(file, data)
+        rules = check_file(file, data, known)
         if rules:
             refused.extend(Refusal(rel, rule) for rule in rules)
         else:
@@ -195,14 +242,14 @@ def gate(files: Sequence[Path], root: Path) -> ExportResult:
     return ExportResult(allowed=sorted(allowed), refused=refused)
 
 
-def export(source: Path, destination: Path) -> ExportResult:
+def export(source: Path, destination: Path, known: KnownIds | None = None) -> ExportResult:
     """Copy allow-listed files from ``source`` to ``destination``.
 
     Nothing is copied unless **every** file passes: a partial export is how a
     forbidden file ends up outside by accident.
     """
     files = sorted(p for p in source.rglob("*") if p.is_file())
-    result = gate(files, source)
+    result = gate(files, source, known)
     if not result.ok:
         return result
     destination.mkdir(parents=True, exist_ok=True)

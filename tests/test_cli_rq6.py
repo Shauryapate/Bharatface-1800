@@ -75,18 +75,51 @@ def test_fit_enforces_the_planned_input_hashes_and_logs(tmp_path, monkeypatch, c
     assert "does not match its pinned hash" in captured.err
     for pid in world["catalog"].column("pid").to_pylist():
         assert pid not in captured.out + captured.err
-    actions = [e["action"] for e in access_log.read(private)]
-    assert "fusion-fit-start" in actions
+    entries = access_log.read(private)
+    assert [e["action"] for e in entries] == ["fusion-fit-start", "fusion-fit-failed"]  # F11
+    assert entries[-1]["details"] == {"lists": 3, "error": "StudyError"}  # counts only
 
 
-def test_cli_embed_and_fit_and_study_paths(tmp_path, monkeypatch, capsys):
-    """R0 and R1 through the CLI, with every pin on, on a synthetic world."""
-    from conftest_rq6 import build_train_stores, training_config_for
-
+def test_an_interrupted_fit_logs_a_failed_line_and_keeps_the_interruption(
+    tmp_path, monkeypatch, capsys
+):
+    """F11: KeyboardInterrupt (or any exception) during the fit records one count-only
+    'fusion-fit-failed' line, then the original exception propagates unchanged."""
     from bharatface.studies import fusion as rq6
 
     private = tmp_path / "private"
-    world = make_quality_world(private, train=14, val=8, punches=4)
+    private.mkdir()
+    monkeypatch.setenv("BF_PRIVATE_ROOT", str(private))
+    stop = KeyboardInterrupt()
+
+    def interrupted(*a, **k):
+        raise stop
+
+    monkeypatch.setattr(rq6, "fit", interrupted)
+    with pytest.raises(KeyboardInterrupt) as caught:
+        main(["fusion", "fit", "--quiet"])
+    assert caught.value is stop
+    entries = access_log.read(private)
+    assert [e["action"] for e in entries] == ["fusion-fit-start", "fusion-fit-failed"]
+    assert entries[-1]["details"] == {"lists": 3, "error": "KeyboardInterrupt"}
+
+
+def test_cli_embed_and_fit_and_study_paths(tmp_path, monkeypatch, capsys):
+    """R0 and R1 through the CLI, with every pin on, on a synthetic world - including
+    the RQ3 training-count check (LOW-2): the six evidence entries are computed from
+    the world's own R0 stores with RQ3's count code, so 'fusion fit' really compares
+    them; a changed or missing entry refuses through the CLI."""
+    import pyarrow.parquet as pq
+    from conftest_rq6 import build_train_stores, training_config_for
+
+    from bharatface.fusion import embed as fe
+    from bharatface.store import embeddings as store
+    from bharatface.studies import fusion as rq6
+
+    private = tmp_path / "private"
+    # 60 people x 8 punches: enough impostors for RQ3's threshold at FMR 0.001, so
+    # every training count is estimable and the check has something to compare
+    world = make_quality_world(private, train=60, val=8, punches=8)
     build_quality_lists(private, world)
     for split in ("train", "val"):
         table = qf.compute(
@@ -108,6 +141,40 @@ def test_cli_embed_and_fit_and_study_paths(tmp_path, monkeypatch, capsys):
     assert "run 'fusion embed' first" in capsys.readouterr().err
 
     build_train_stores(private, world, pinned, monkeypatch, require_pins=True)
+
+    # The RQ3 training evidence, from the world's own R0 stores - never typed in.
+    feats, _ = qf.load(private, "train")
+    evidence = {}
+    for pipeline in pinned["pipelines"]:
+        st = store.open_store(
+            private / store.EMBEDDINGS_DIR / pinned["stores"][pipeline]["directory"]
+        )
+        for variant, entry in pinned["lists"].items():
+            p1 = pq.read_table(fe.list_path(private, entry["directory"], "P1"))
+            counts = rq6.rq3_training_counts(p1, st, feats, pinned["operating_point_fmr"])
+            assert counts is not None, (pipeline, variant)  # estimable: the check runs
+            evidence[f"{pipeline}/{variant}"] = {
+                k: counts[k]
+                for k in (
+                    "training_probes",
+                    "training_people",
+                    "training_failures",
+                    "training_failing_people",
+                )
+            }
+    assert len(evidence) == 6
+
+    # a missing or a changed entry refuses through the CLI (the check is real)
+    pinned["rq3_training_evidence"] = {k: v for k, v in evidence.items() if k != "sface@scrfd/raw"}
+    assert main(["fusion", "fit", "--quiet", "--bootstrap", "20"]) == 1
+    assert "has no RQ3 training evidence for sface@scrfd/raw" in capsys.readouterr().err
+    changed = {**evidence["sface@scrfd/raw"]}
+    changed["training_probes"] += 1
+    pinned["rq3_training_evidence"] = {**evidence, "sface@scrfd/raw": changed}
+    assert main(["fusion", "fit", "--quiet", "--bootstrap", "20"]) == 1
+    assert "does not reproduce RQ3's frozen counts" in capsys.readouterr().err
+
+    pinned["rq3_training_evidence"] = evidence  # all six, the world's own counts
     assert main(["fusion", "fit", "--quiet", "--bootstrap", "20"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert len(out["models"]) == 6

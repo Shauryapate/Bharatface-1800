@@ -33,7 +33,13 @@ where = ["src", "backend"]
 [tool.setuptools.package-data]
 bharatface = ["defaults.yaml"]
 "bharatface.vision" = ["models.yaml"]
-"bharatface.studies" = ["plan.yaml", "plan_rq3.yaml"]
+"bharatface.studies" = [
+    "plan.yaml",
+    "plan_rq3.yaml",
+    "plan_rq6.yaml",
+    "plan_rq6_appendix.yaml",
+    "plan_rq6_train.yaml",
+]
 
 [tool.ruff]
 line-length = 100

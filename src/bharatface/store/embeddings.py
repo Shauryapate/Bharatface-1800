@@ -24,6 +24,7 @@ never leaves a half-written store, and every file is owner-only (600).
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -152,18 +153,42 @@ def list_stores(private_root: Path) -> list[Path]:
 # --------------------------------------------------------------------- erasure
 
 
+def drop_pid(index: pa.Table, pid: str) -> tuple[pa.Table, np.ndarray, int]:
+    """The index without ``pid``'s rows, the keep mask for the vectors, rows removed."""
+    keep_mask = pc.fill_null(pc.invert(pc.equal(index.column("pid"), pid)), True)
+    keep = np.asarray(keep_mask.to_numpy(zero_copy_only=False), dtype=bool)
+    return index.filter(keep_mask), keep, int(len(keep) - int(keep.sum()))
+
+
+def erased_meta(meta: dict[str, Any], rows: int) -> dict[str, Any]:
+    """meta.json after one erasure that left ``rows`` rows."""
+    return {**meta, "rows": rows, "erasures": int(meta.get("erasures", 0)) + 1}
+
+
+def array_bytes(array: np.ndarray) -> bytes:
+    buffer = io.BytesIO()
+    np.save(buffer, array, allow_pickle=False)
+    return buffer.getvalue()
+
+
+def table_bytes(table: pa.Table) -> bytes:
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink, compression="zstd")
+    return sink.getvalue().to_pybytes()
+
+
+def json_bytes(data: dict[str, Any]) -> bytes:
+    return json.dumps(data, indent=2, sort_keys=True).encode()
+
+
 def _filter_pair(table_path: Path, array_path: Path, pid: str, confirm: bool) -> int:
     """Remove one pid's rows from a (parquet index, npy array) pair."""
-    table = pq.read_table(table_path)
-    keep_mask = pc.invert(pc.equal(table.column("pid"), pid))
-    keep_mask = pc.fill_null(keep_mask, True)
-    removed = table.num_rows - pc.sum(pc.cast(keep_mask, pa.int64())).as_py()
+    table, keep, removed = drop_pid(pq.read_table(table_path), pid)
     if removed and confirm:
-        keep = np.asarray(keep_mask.to_numpy(zero_copy_only=False), dtype=bool)
         vectors = np.load(array_path, allow_pickle=False)
         _atomic_save_array(array_path, vectors[keep])
-        _atomic_write_table(table_path, table.filter(keep_mask))
-    return int(removed)
+        _atomic_write_table(table_path, table)
+    return removed
 
 
 def forget_pid(directory: Path, pid: str, *, confirm: bool) -> tuple[int, int]:
@@ -173,15 +198,18 @@ def forget_pid(directory: Path, pid: str, *, confirm: bool) -> tuple[int, int]:
     unfinished run's parts are deleted outright rather than filtered: its frozen
     item list includes the erased person, so it could never resume consistently.
     The next ``embed run`` starts that pipeline afresh.
+
+    ``privacy.forget`` does not call this: it runs the same steps in two phases
+    (check everything, then stage and swap; A118) using :func:`drop_pid`,
+    :func:`erased_meta` and the ``*_bytes`` helpers. This stays for direct callers.
     """
     removed = 0
     if is_complete(directory) and (directory / INDEX_FILE).is_file():
         removed = _filter_pair(directory / INDEX_FILE, directory / VECTORS_FILE, pid, confirm)
         if confirm and removed:
             meta = json.loads((directory / META_FILE).read_text())
-            meta["rows"] = pq.read_metadata(directory / INDEX_FILE).num_rows
-            meta["erasures"] = int(meta.get("erasures", 0)) + 1
-            _atomic_write_json(directory / META_FILE, meta)
+            rows = pq.read_metadata(directory / INDEX_FILE).num_rows
+            _atomic_write_json(directory / META_FILE, erased_meta(meta, rows))
     parts = directory / PARTS_DIR
     part_files = sum(1 for p in parts.rglob("*") if p.is_file()) if parts.is_dir() else 0
     if part_files and confirm:

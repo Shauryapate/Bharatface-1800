@@ -159,6 +159,11 @@ def test_the_store_holds_the_union_and_records_its_provenance(world, monkeypatch
         assert meta["embedded_manifest_sha256"] == meta["manifest_sha256"]
         assert meta["index_sha256"] and meta["vectors_sha256"]
         assert result["stores"][pipeline]["vectors_sha256"] == meta["vectors_sha256"]
+        # W-1: the result records the index hash too, of the completed file itself
+        done = root / store.EMBEDDINGS_DIR / TCFG["stores"][pipeline]["directory"]
+        assert result["stores"][pipeline]["index_sha256"] == meta["index_sha256"]
+        assert meta["index_sha256"] == fe.file_sha256(done / store.INDEX_FILE)
+        assert meta["vectors_sha256"] == fe.file_sha256(done / store.VECTORS_FILE)
     assert result["training_config_sha256"] == TCFG["sha256"]
 
 
@@ -170,6 +175,7 @@ def test_the_run_is_deterministic(world, monkeypatch, tmp_path):
     shutil.rmtree(copy / store.EMBEDDINGS_DIR / TCFG["stores"][PIPE]["directory"])
     second = build_train_stores(copy, w, TCFG, monkeypatch, pipelines=[PIPE])
     assert second["stores"][PIPE]["vectors_sha256"] == first["stores"][PIPE]["vectors_sha256"]
+    assert second["stores"][PIPE]["index_sha256"] == first["stores"][PIPE]["index_sha256"]
     assert second["manifest_sha256"] == first["manifest_sha256"]
 
 

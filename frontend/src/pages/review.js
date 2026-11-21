@@ -1,8 +1,8 @@
 // The owner's review page (phase 6): login, the blinded queue, one item at a time.
 //
-// What the page shows is what the API sends: photos by position, their role,
-// a short pseudonymous code. It never receives why an item is in the queue,
-// so it cannot show it (blinded review). All text goes through h(), never
+// What the page shows is what the API sends: photos by position and their
+// role. It never receives why an item is in the queue, or any per-person code,
+// so it cannot show them (blinded review). All text goes through h(), never
 // innerHTML, so nothing from the API can inject markup.
 import { card } from '../components/card.js';
 import { h } from '../dom.js';
@@ -163,7 +163,7 @@ async function renderItem(container, api, number) {
     h(
       'section',
       { class: 'review-side' },
-      h('h3', {}, side.label, h('span', { class: 'code-chip' }, side.code)),
+      h('h3', {}, side.label),
       h(
         'div',
         { class: 'photo-grid' },

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import hashlib
 import json
 import shutil
+import stat
 from collections import Counter
 from pathlib import Path
 
@@ -22,8 +25,10 @@ from conftest_rq6 import (
 )
 
 from bharatface.data.hashing import file_digest
+from bharatface.fusion import data as fd
 from bharatface.fusion import embed as fe
 from bharatface.fusion import thinning
+from bharatface.metrics import calibration as cal
 from bharatface.privacy import export, forget
 from bharatface.protocols import build as protocols
 from bharatface.quality import features as qf
@@ -191,8 +196,12 @@ def test_run_refuses_train_and_test(lab):
             rq6.run(lab["root"], split, require_appendix=False)
 
 
-def _approved(lab, monkeypatch, tamper=None):
-    """The appendix the owner would write: the proposal plus the deferred step done."""
+def _approved(lab, monkeypatch, tamper=None, plan_bootstrap=True):
+    """The appendix the owner would write: the proposal plus the deferred step done.
+
+    The lab's models are fitted with REPS replicates (fast); F9 lets an approved
+    study use only models fitted with the plan's own bootstrap, so the test plan
+    states REPS (``plan_bootstrap=False`` keeps the frozen 1000, which must refuse)."""
     proposal = json.loads((lab["root"] / rq6.FUSION_DIR / rq6.PROPOSAL_FILE).read_text())
     appendix = {**proposal, "status": "complete", "plan": plan_rq6.PLAN_SHA256}
     appendix["precision_projection"] = {
@@ -203,6 +212,37 @@ def _approved(lab, monkeypatch, tamper=None):
         tamper(appendix)
     monkeypatch.setattr(plan_rq6, "read_appendix", lambda: (appendix, "approved"))
     monkeypatch.setattr(plan_rq6, "APPENDIX_SHA256", "approved")
+    if plan_bootstrap:
+        real_load = plan_rq6.load
+
+        def load_with_the_fits_bootstrap():
+            plan = dict(real_load())
+            plan["bootstrap"] = {**plan["bootstrap"], "replicates": REPS}
+            return plan
+
+        monkeypatch.setattr(plan_rq6, "load", load_with_the_fits_bootstrap)
+
+
+def test_f9_an_approved_study_refuses_models_fitted_with_another_bootstrap(lab, monkeypatch):
+    _approved(lab, monkeypatch, plan_bootstrap=False)  # the frozen 1000; the lab used REPS
+    with pytest.raises(common.StudyError, match="plan's bootstrap replicates and seed"):
+        rq6.run(
+            lab["root"],
+            replicates=REPS,
+            require_input_hashes=False,
+            reference=lab["reference"],
+            config=SMALL,
+        )
+
+
+def test_f9_each_model_records_the_bootstrap_it_was_fitted_with(lab):
+    seed = TCFG["bootstrap"]["seed"]
+    proposal = json.loads((lab["root"] / rq6.FUSION_DIR / rq6.PROPOSAL_FILE).read_text())
+    for key in lab["fitted"]["models"]:
+        payload = json.loads(rq6.model_path(lab["root"], *key.split("/")).read_text())
+        want = {"unit": "identity", "replicates": REPS, "seed": seed}
+        assert payload["bootstrap"] == want  # inside the model's own hash
+        assert proposal["fits"]["values"][key]["bootstrap"] == want
 
 
 def test_run_accepts_only_the_models_the_approved_appendix_lists(lab, monkeypatch):
@@ -233,6 +273,22 @@ def test_run_with_the_approved_appendix(lab, monkeypatch):
         config=SMALL,
     )
     assert m["appendix_sha256"] == "approved" and name.startswith("study-rq6-val-")
+    assert m["bootstrap"]["replicates"] == REPS  # F10: the value used, not the plan's alone
+
+
+@pytest.mark.parametrize("load", [phase7_plan.load, plan_rq3.load, plan_rq6.load])
+def test_f10_the_header_records_the_bootstrap_actually_used(load):
+    plan = load()
+    boot = plan["bootstrap"]
+    pinned = common.run_header(
+        plan, "rqx", "val", ["raw"], replicates=boot["replicates"], seed=boot["seed"]
+    )
+    before = {"unit": "identity", **boot}  # what the header held before F10
+    assert json.dumps(pinned["bootstrap"]) == json.dumps(before)  # byte-identical, same order
+    over = common.run_header(plan, "rqx", "val", ["raw"], replicates=200, seed=7)
+    assert over["bootstrap"]["replicates"] == 200 and over["bootstrap"]["seed"] == 7
+    with pytest.raises(TypeError):
+        common.run_header(plan, "rqx", "val", ["raw"])  # the values used are required
 
 
 def test_reproduction_gate_stops_on_a_changed_reference(lab, tmp_path):
@@ -578,14 +634,15 @@ def test_fit_reproduces_rq3_training_counts_and_refuses_when_they_differ(lab):
     }
     key = "sface@scrfd/raw"
     good = {k: v for k, v in counts.items() if k != "eligible_probes"}
-    rq6.fit(
-        root,
-        ["raw"],
-        replicates=REPS,
-        require_input_hashes=False,
-        config=SMALL,
-        expected_counts={key: good},
-    )
+    with _proposal_aside(root):
+        rq6.fit(
+            root,
+            ["raw"],
+            replicates=REPS,
+            require_input_hashes=False,
+            config=SMALL,
+            expected_counts={key: good},
+        )
     with pytest.raises(common.StudyError, match="does not reproduce RQ3's frozen counts"):
         rq6.fit(
             root,
@@ -611,6 +668,301 @@ def test_the_count_check_uses_rq3s_own_definition(lab):
     assert mine["training_people"] == len(set(pop.pid))
     assert mine["training_failures"] == int(y.sum())
     assert mine["eligible_probes"] == s.counts["eligible"]
+
+
+@pytest.fixture(scope="module")
+def counts_world(tmp_path_factory, request):
+    """One deterministic synthetic world with both shared phase-4 stores, final
+    lists, the training feature table, R0's two training-only stores (the real
+    ``fusion embed`` code, weights check and model loader stubbed) and RQ3's own
+    six fitted model files. RQ3's fit needs a world it can fit, so this uses the
+    RQ3 tests' world (``make_quality_world`` defaults) rather than the RQ6 lab."""
+    root = tmp_path_factory.mktemp("rq6-counts")
+    world = make_quality_world(root)
+    build_quality_lists(root, world)
+    _features(root, world)
+    monkeypatch = pytest.MonkeyPatch()
+    request.addfinalizer(monkeypatch.undo)
+    build_train_stores(root, world, TCFG, monkeypatch)
+    rq3.fit(root, replicates=REPS)  # source 3 writes its frozen model payloads here
+    return root
+
+
+@pytest.fixture(scope="module")
+def evidence_world(tmp_path_factory):
+    """A world whose training configuration pins its own real hashes (every pin
+    on, as the real R1 runs), R0 stores built under that configuration, and the
+    RQ3 training evidence of all six pipeline/list entries computed from those
+    stores with RQ3's own count code - never typed in."""
+    root = tmp_path_factory.mktemp("rq6-evidence")
+    world = make_quality_world(root)
+    build_quality_lists(root, world)
+    _features(root, world)
+    pinned = training_config_for(root)  # evidence emptied by the helper
+    with pytest.MonkeyPatch.context() as m:
+        build_train_stores(root, world, pinned, m, require_pins=True)
+    feats, _ = qf.load(root, "train")
+    evidence = {}
+    for pipeline in pinned["pipelines"]:
+        st = store.open_store(root / store.EMBEDDINGS_DIR / pinned["stores"][pipeline]["directory"])
+        for variant, entry in pinned["lists"].items():
+            p1 = pq.read_table(fe.list_path(root, entry["directory"], "P1"))
+            counts = rq6.rq3_training_counts(p1, st, feats, pinned["operating_point_fmr"])
+            assert counts is not None, (pipeline, variant)  # estimable on this world
+            evidence[f"{pipeline}/{variant}"] = {
+                k: counts[k]
+                for k in (
+                    "training_probes",
+                    "training_people",
+                    "training_failures",
+                    "training_failing_people",
+                )
+            }
+    assert len(evidence) == 6
+    return root, pinned, evidence
+
+
+def _pinned_fit(root, tmp_path, monkeypatch, tcfg):
+    """R1 on a copy of the world, every pin on, with ``tcfg`` as the configuration."""
+    copy_root = shutil.copytree(root, tmp_path / "copy")
+    monkeypatch.setattr(plan_rq6, "load_training", lambda: tcfg)
+    return copy_root, lambda: rq6.fit(copy_root, ["raw"], replicates=REPS, config=SMALL)
+
+
+@pytest.mark.parametrize("missing", ["sface@scrfd/raw", "arcface_r50@scrfd/raw"])
+def test_a_missing_rq3_training_evidence_entry_refuses(
+    evidence_world, tmp_path, monkeypatch, missing
+):
+    """LOW-2: with every pin on, an entry absent from rq3_training_evidence refuses,
+    naming it - the count check is never skipped. (The first entry refuses before
+    any model; the second after the first pipeline's model, never writing its own.)"""
+    root, pinned, evidence = evidence_world
+    tcfg = {**pinned, "rq3_training_evidence": {k: v for k, v in evidence.items() if k != missing}}
+    copy_root, fit = _pinned_fit(root, tmp_path, monkeypatch, tcfg)
+    with pytest.raises(common.StudyError, match=f"has no RQ3 training evidence for {missing}"):
+        fit()
+    pipeline = missing.split("/")[0]
+    assert not rq6.model_path(copy_root, pipeline, "raw").exists()
+    assert not (copy_root / rq6.FUSION_DIR / rq6.PROPOSAL_FILE).exists()
+
+
+def test_complete_rq3_training_evidence_is_verified_and_the_fit_succeeds(
+    evidence_world, tmp_path, monkeypatch
+):
+    """All six entries present (computed from the world's own stores): the fit
+    succeeds; the same evidence with one count changed refuses - so the entries
+    are really compared, not merely present."""
+    root, pinned, evidence = evidence_world
+    copy_root, fit = _pinned_fit(
+        root, tmp_path, monkeypatch, {**pinned, "rq3_training_evidence": evidence}
+    )
+    out = fit()
+    assert set(out["models"]) == {"sface@scrfd/raw", "arcface_r50@scrfd/raw"}
+    for key in out["models"]:
+        payload = json.loads(rq6.model_path(copy_root, *key.split("/")).read_text())
+        assert {
+            k: payload["rq3_training_counts"][k] for k in ("training_probes", "training_failures")
+        } == {k: evidence[key][k] for k in ("training_probes", "training_failures")}
+    wrong = {**evidence, "sface@scrfd/raw": {**evidence["sface@scrfd/raw"]}}
+    wrong["sface@scrfd/raw"]["training_failures"] += 1
+    monkeypatch.setattr(
+        plan_rq6, "load_training", lambda: {**pinned, "rq3_training_evidence": wrong}
+    )
+    with pytest.raises(common.StudyError, match="does not reproduce RQ3's frozen counts"):
+        rq6.fit(copy_root, ["raw"], replicates=REPS, config=SMALL)
+
+
+def _set(field, value):
+    return lambda e: {**e, field: value}
+
+
+def _drop(field):
+    return lambda e: {k: v for k, v in e.items() if k != field}
+
+
+@pytest.mark.parametrize(
+    "malform, match",
+    [
+        # empty, partial, extra
+        (lambda e: {}, r"must hold exactly .*missing: training_failing_people"),
+        (_drop("training_failing_people"), r"missing: training_failing_people; extra: none"),
+        (_drop("training_probes"), r"missing: training_probes; extra: none"),
+        (_set("eligible_probes", 5), r"missing: none; extra: eligible_probes"),
+        # not a mapping
+        (lambda e: list(e.values()), "is not a mapping"),
+        (lambda e: "training_probes=1", "is not a mapping"),
+        (lambda e: None, "is not a mapping"),
+        (lambda e: 7, "is not a mapping"),
+        # wrong types (a bool is never an integer here; 286.0 == 286 would compare equal)
+        (_set("training_failures", True), "non-integer counts: training_failures"),
+        (_set("training_people", False), "non-integer counts: training_people"),
+        (lambda e: {**e, "training_probes": str(e["training_probes"])}, "non-integer"),
+        (lambda e: {**e, "training_failures": float(e["training_failures"])}, "non-integer"),
+        (_set("training_failing_people", None), "non-integer counts: training_failing_people"),
+        (_set("training_probes", [1]), "non-integer counts: training_probes"),
+    ],
+)
+def test_a_malformed_rq3_training_evidence_entry_refuses(
+    evidence_world, tmp_path, monkeypatch, malform, match
+):
+    """LOW-5: with every pin on, the first entry fitted (sface/raw) malformed in
+    any way refuses before any model or the proposal is written - no field can
+    escape the exact comparison."""
+    root, pinned, evidence = evidence_world
+    key = "sface@scrfd/raw"
+    bad = {**evidence, key: malform(evidence[key])}
+    copy_root, fit = _pinned_fit(
+        root, tmp_path, monkeypatch, {**pinned, "rq3_training_evidence": bad}
+    )
+    with pytest.raises(common.StudyError, match=f"RQ3 training evidence for {key}.*{match}"):
+        fit()
+    for pipeline in PIPES:
+        assert not rq6.model_path(copy_root, pipeline, "raw").exists()
+    assert not (copy_root / rq6.FUSION_DIR / rq6.PROPOSAL_FILE).exists()
+
+
+def test_a_malformed_later_entry_refuses_before_its_own_model(
+    evidence_world, tmp_path, monkeypatch
+):
+    """The second entry fitted (arcface/raw) with a bool count: the first
+    pipeline's model may be written, the affected one never is."""
+    root, pinned, evidence = evidence_world
+    key = "arcface_r50@scrfd/raw"
+    bad = {**evidence, key: {**evidence[key], "training_probes": True}}
+    copy_root, fit = _pinned_fit(
+        root, tmp_path, monkeypatch, {**pinned, "rq3_training_evidence": bad}
+    )
+    with pytest.raises(common.StudyError, match=f"evidence for {key} has non-integer counts"):
+        fit()
+    assert not rq6.model_path(copy_root, "arcface_r50@scrfd", "raw").exists()
+    assert not (copy_root / rq6.FUSION_DIR / rq6.PROPOSAL_FILE).exists()
+
+
+# --------------------------------------------------------------------- feature order (LOW-1)
+
+ORDER_PIPE, ORDER_LIST = "sface@scrfd", "raw"
+
+
+def _model_with_features(lab, tmp_path, change) -> Path:
+    """A copy of the lab whose sface/raw model has its 'features' changed by
+    ``change(payload)`` and its own hash recomputed, so only the order guard can refuse."""
+    copy_root = shutil.copytree(lab["root"], tmp_path / "copy")
+    path = rq6.model_path(copy_root, ORDER_PIPE, ORDER_LIST)
+    payload = json.loads(path.read_text())
+    change(payload)
+    payload["sha256"] = rq6.qm.canonical_hash(payload)
+    path.write_text(json.dumps(payload))
+    return copy_root
+
+
+def _swap_first_two(p):
+    p["features"][0], p["features"][1] = p["features"][1], p["features"][0]
+
+
+@pytest.mark.parametrize(
+    "change, match",
+    [
+        (lambda p: p.pop("features"), "missing or malformed"),
+        (lambda p: p.update(features=None), "missing or malformed"),
+        (lambda p: p.update(features=",".join(p["features"])), "missing or malformed"),
+        (lambda p: p.update(features={n: i for i, n in enumerate(p["features"])}), "malformed"),
+        (lambda p: p["features"].__setitem__(0, 7), "missing or malformed"),
+        (lambda p: p.update(features=[]), "differs from the RQ3 M-primary"),
+        (lambda p: p["features"].pop(), "differs from the RQ3 M-primary"),  # one missing
+        (lambda p: p["features"].append("blur_log_lap_var"), "differs"),  # one extra
+        (_swap_first_two, "differs from the RQ3 M-primary"),  # reordered
+        (lambda p: p["features"].__setitem__(-1, p["features"][0]), "differs"),  # duplicate
+        (lambda p: p.update(features=[n.upper() for n in p["features"]]), "differs"),
+    ],
+)
+def test_a_model_with_another_feature_order_is_refused(lab, tmp_path, change, match):
+    """LOW-1: R3 builds features in feature_names() order; a model whose stored
+    sequence is missing, malformed or different in any way is refused on load."""
+    copy_root = _model_with_features(lab, tmp_path, change)
+    with pytest.raises(common.StudyError, match=f"refusing the frozen RQ6 model: .*{match}"):
+        rq6.load_model(copy_root, ORDER_PIPE, ORDER_LIST, plan_rq6.load(), None)
+
+
+def test_a_correctly_ordered_model_still_loads(lab):
+    """The fitted models record exactly feature_names(), and load unchanged."""
+    for pipeline in PIPES:
+        payload = rq6.load_model(lab["root"], pipeline, ORDER_LIST, plan_rq6.load(), None)
+        assert tuple(payload["features"]) == rq6.feature_names()
+        assert len(payload["features"]) == 17
+
+
+def test_a_reordered_model_is_refused_before_anything_is_scored(lab, tmp_path, monkeypatch):
+    """The whole study stops at loading: neither the reproduction gate nor any
+    evaluation runs, and no run is written."""
+    copy_root = _model_with_features(lab, tmp_path, _swap_first_two)
+
+    def must_not_run(*_a, **_k):
+        raise AssertionError("a mismatched model reached scoring")
+
+    monkeypatch.setattr(rq6, "reproduction_gate", must_not_run)
+    monkeypatch.setattr(rq6, "evaluate_list", must_not_run)
+    runs_before = sorted(p.name for p in (copy_root / common.RUNS_DIR).iterdir())
+    with pytest.raises(common.StudyError, match="feature order differs"):
+        rq6.run(
+            copy_root,
+            replicates=REPS,
+            require_appendix=False,
+            require_input_hashes=False,
+            reference=lab["reference"],
+            config=SMALL,
+        )
+    assert sorted(p.name for p in (copy_root / common.RUNS_DIR).iterdir()) == runs_before
+
+
+def test_r0_store_shared_store_and_rq3s_own_fit_give_the_same_training_counts(counts_world):
+    """The assumption R1's count check rests on (phase 8 + 9 integration review,
+    MEDIUM-1): for every pipeline and list, the four RQ3 training counts are the
+    same from three independent sources -
+      1. ``rq6.rq3_training_counts`` on the **R0 training-only store** (built by the
+         real ``fusion embed`` code; only weights and model loader are stubbed),
+      2. ``rq6.rq3_training_counts`` on the **shared phase-4 store**,
+      3. the counts **RQ3's own fit** writes into its frozen model payload (its
+         own code path: ``fit_pipeline`` -> ``_counts``, on the shared stores),
+    at the frozen operating point (FMR 0.001, what R1 uses). Exact equality."""
+    root = copy_root = counts_world
+    fmr = TCFG["operating_point_fmr"]
+    assert fmr == plan_rq3.load()["operating_point_fmr"]  # RQ3's fit uses the same rate
+    feats, _ = qf.load(root, "train")
+    shared = common.open_stores(root, PIPES)
+
+    compared = 0
+    for pipeline in PIPES:
+        r0_dir, shared_dir = _store_dir(root, pipeline), shared[pipeline].directory
+        r0 = store.open_store(r0_dir)
+        # the two stores are genuinely different: other folder, R0 built for train
+        # only (fewer rows), and every R0 row is a shared row (same image ids)
+        assert r0_dir != shared_dir
+        assert r0.meta["split"] == "train" and r0.meta["pipeline"] == pipeline
+        r0_ids = set(r0.index.column("image_id").to_pylist())
+        shared_ids = set(shared[pipeline].index.column("image_id").to_pylist())
+        assert r0_ids < shared_ids
+        for variant, entry in sorted(TCFG["lists"].items()):
+            p1 = pq.read_table(fe.list_path(root, entry["directory"], "P1"))
+            from_r0 = rq6.rq3_training_counts(p1, r0, feats, fmr)  # source 1
+            from_shared = rq6.rq3_training_counts(p1, shared[pipeline], feats, fmr)  # source 2
+            assert from_r0 is not None and from_shared is not None, (pipeline, variant)
+            assert from_r0 == from_shared, (pipeline, variant)  # all five fields, exact
+
+            payload = json.loads(rq3.model_path(copy_root, pipeline, variant).read_text())
+            recorded = payload["counts"]  # source 3
+            assert payload["split"] == "train" and payload["list"] == variant
+            assert from_r0["training_probes"] == recorded["included_probes"]
+            assert from_r0["training_failures"] == recorded["failures"]
+            assert from_r0["eligible_probes"] == recorded["eligible_probes"]
+            # RQ3 writes people counts masked (under 10 -> "<10"); compare masked
+            assert common.people(from_r0["training_people"]) == recorded["identities"]
+            assert (
+                common.people(from_r0["training_failing_people"])
+                == (recorded["failing_identities"])
+            )
+            assert from_r0["training_failures"] > 0  # the comparison is not vacuous
+            compared += 1
+    assert compared == len(PIPES) * len(TCFG["lists"]) == 6
 
 
 @pytest.mark.parametrize(
@@ -769,6 +1121,59 @@ def _fit_raw(root, **kw):
     return rq6.fit(root, ["raw"], replicates=REPS, require_input_hashes=False, config=SMALL, **kw)
 
 
+@contextlib.contextmanager
+def _proposal_aside(root):
+    """F12: a fit of fewer lists never replaces a full proposal. A test that refits
+    one list in the shared lab moves the proposal aside first, as the owner would,
+    and puts it back afterwards (the one-list proposal is test output only)."""
+    proposal = root / rq6.FUSION_DIR / rq6.PROPOSAL_FILE
+    aside = proposal.with_name("proposal-aside.json")
+    proposal.rename(aside)
+    try:
+        yield
+    finally:
+        proposal.unlink(missing_ok=True)
+        aside.rename(proposal)
+
+
+def test_f12_a_fit_of_fewer_lists_never_replaces_the_full_proposal(lab):
+    proposal = lab["root"] / rq6.FUSION_DIR / rq6.PROPOSAL_FILE
+    before = proposal.read_bytes()
+    with pytest.raises(common.StudyError, match="a different appendix proposal exists"):
+        _fit_raw(lab["root"])
+    assert proposal.read_bytes() == before
+    assert not proposal.with_name(proposal.name + ".tmp").exists()
+
+
+def test_f12_an_identical_refit_keeps_the_proposal_and_its_bytes(lab):
+    proposal = lab["root"] / rq6.FUSION_DIR / rq6.PROPOSAL_FILE
+    before, mtime = proposal.read_bytes(), proposal.stat().st_mtime_ns
+    rq6.fit(lab["root"], replicates=REPS, require_input_hashes=False, config=SMALL)
+    assert proposal.read_bytes() == before and proposal.stat().st_mtime_ns == mtime
+
+
+def test_f12_the_proposal_writer_refuses_links_drafts_and_differences(tmp_path):
+    path = tmp_path / "fusion" / rq6.PROPOSAL_FILE
+    assert rq6.write_proposal(path, {"a": 1}) is True
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert rq6.write_proposal(path, {"a": 1}) is False  # identical: nothing written
+    with pytest.raises(common.StudyError, match="a different appendix proposal exists"):
+        rq6.write_proposal(path, {"a": 2})
+    assert json.loads(path.read_text()) == {"a": 1}
+    other = tmp_path / "other" / rq6.PROPOSAL_FILE
+    other.parent.mkdir()
+    other.with_name(other.name + ".tmp").write_text("interrupted")
+    with pytest.raises(common.StudyError, match="draft from an interrupted fit"):
+        rq6.write_proposal(other, {"a": 1})
+    assert not other.exists()
+    link = tmp_path / "link" / rq6.PROPOSAL_FILE
+    link.parent.mkdir()
+    link.symlink_to(path)
+    with pytest.raises(common.StudyError, match="not a regular file"):
+        rq6.write_proposal(link, {"a": 1})
+    assert json.loads(path.read_text()) == {"a": 1}
+
+
 @pytest.mark.parametrize(
     "skipped, message",
     [
@@ -880,7 +1285,8 @@ def test_l3_rq3_counts_use_the_frozen_rate_not_a_fitting_override(lab):
     override = rq6.rq3_training_counts(p1, st, feats, SMALL["fmr"])
     assert frozen != override  # the rate matters on this world
     want = {k: v for k, v in frozen.items() if k != "eligible_probes"}
-    _fit_raw(root, expected_counts={"sface@scrfd/raw": want})
+    with _proposal_aside(root):
+        _fit_raw(root, expected_counts={"sface@scrfd/raw": want})
 
 
 def test_l4_an_explicit_empty_mapping_replaces_the_frozen_counts(tmp_path, monkeypatch):
@@ -889,8 +1295,10 @@ def test_l4_an_explicit_empty_mapping_replaces_the_frozen_counts(tmp_path, monke
     build_quality_lists(root, world)
     _features(root, world)
     pinned = training_config_for(root)
-    pinned["rq3_training_evidence"] = {
-        f"{p}/{v}": {"training_probes": -1} for p in pinned["pipelines"] for v in pinned["lists"]
+    pinned["rq3_training_evidence"] = {  # complete entries (LOW-5) that cannot match
+        f"{p}/{v}": dict.fromkeys(rq6.EVIDENCE_FIELDS, -1)
+        for p in pinned["pipelines"]
+        for v in pinned["lists"]
     }
     monkeypatch.setattr(plan_rq6, "load_training", lambda: pinned)
     build_train_stores(root, world, pinned, monkeypatch, require_pins=True)
@@ -1022,3 +1430,159 @@ def test_r1_isolation_test_detects_a_forbidden_read(lab, tmp_path, monkeypatch):
     with lock_down(root, files, dirs), FileWatch(monkeypatch) as watch, pytest.raises(OSError):
         rq6.fit(root, ["raw"], replicates=REPS, require_input_hashes=False, config=SMALL)
     assert str(root / "splits.parquet") in watch.paths()
+
+
+# --------------------------------------------------------------------- nested-CV isolation
+
+# The plan's own six-value lambda grid, so that the lambda choice is sensitive.
+ISO_CFG = rq6.Config(
+    fmr=0.05,
+    lambdas=tuple(float(v) for v in TCFG["fit"]["lambda_grid"]),
+    epsilon=1e-4,
+    min_fold_impostors=100,
+)
+
+
+@pytest.fixture(scope="module")
+def iso_p1(tmp_path_factory):
+    """One synthetic training P1 (population F) with features, its keep matrix and
+    the person fold of each P1 person. Deterministic: fixed seeds throughout."""
+    root = tmp_path_factory.mktemp("rq6-isolation")
+    world = make_quality_world(root, train=60, val=8, test=2, punches=8, seed=5, base=0.08)
+    build_quality_lists(root, world)
+    table = qf.compute(
+        root,
+        world["catalog"],
+        world["research"],
+        world["splits"],
+        qf.read_detections(root),
+        "train",
+    )
+    qf.write(root, "train", table)
+    feats, _ = qf.load(root, "train")
+    xmap = fd.complete_features(feats, rq6.feature_names())
+    tables, _ = common.load_list(root, "train", "raw", require_final=False)
+    st = common.open_stores(root, ["sface@scrfd"])["sface@scrfd"]
+    pids, t = fd.population_f(tables["P1"], xmap)
+    p1 = fd.P1(t, st, pids, xmap)
+    keep = thinning.keep_matrix(p1.acq_image, p1.col_pid)
+    fold = np.array([thinning.fold_of(p) for p in p1.pids])
+    assert set(fold.tolist()) == set(rq6.FOLDS)  # every outer fold is represented
+    return p1, keep, fold
+
+
+def _with_fold_changed(p1: fd.P1, fold: np.ndarray, k: int) -> fd.P1:
+    """A copy of ``p1`` in which only fold k's data differ: every cosine whose probe
+    person or template person is in fold k, and the features of fold k's probes.
+    Nothing of the other four folds' internal comparisons is touched."""
+    changed = copy.deepcopy(p1)
+    row_k = fold[changed.acq_group] == k  # acquired probes of fold-k people
+    col_k = fold[changed.col_group] == k  # templates of fold-k people
+    touch = row_k[:, None] | col_k[None, :]
+    scores = changed.scores.astype(np.float64)
+    scores[touch] = 0.95 * scores[touch] - 0.02  # small, stays inside [-1, 1]
+    changed.scores = scores.astype(p1.scores.dtype)
+    changed.x = changed.x.copy()
+    changed.x[row_k] += 0.05 * np.where(changed.x[row_k] != 0, np.abs(changed.x[row_k]), 1.0)
+    return changed
+
+
+def _q_k(tr: rq6.Trainer, k: int) -> cal.PavMap:
+    """Fold k's calibration map Q_k, rebuilt from the trainer's own public steps:
+    inner models of t_k minus j, scored on each usable inner fold j (as Trainer.train)."""
+    t_k = tuple(f for f in rq6.FOLDS if f != k)
+    inner = []
+    for j in t_k:
+        if not tr.usable(j):
+            continue
+        u = tuple(f for f in t_k if f != j)
+        lam, _ = tr.select(u)
+        inner.append(tr.comparison_scores(tr.fit(u, lam), tr.held(j)))
+    return cal.PavMap.fit(
+        np.concatenate([z for z, _ in inner]), np.concatenate([y for _, y in inner])
+    )
+
+
+@pytest.mark.parametrize("k", rq6.FOLDS)
+def test_an_outer_fold_never_influences_the_model_that_evaluates_it(iso_p1, k):
+    """Nested cross-validation isolation (phase 9 review, MEDIUM-1): changing only
+    fold k's data leaves fold k's lambda, F1 and calibration map Q_k exactly
+    unchanged, changes fold k's held-out calibration loss, and does change the
+    models that are allowed to see fold k (so the change is not vacuous)."""
+    p1, keep, fold = iso_p1
+    base_tr = rq6.Trainer(p1, keep, ISO_CFG)
+    mod_tr = rq6.Trainer(_with_fold_changed(p1, fold, k), keep, ISO_CFG)
+    base, mod = base_tr.train(), mod_tr.train()
+    key, t_k = str(k), tuple(f for f in rq6.FOLDS if f != k)
+
+    # the baseline really fits fold k, with a Q_k, so the assertions below bite
+    assert base["outer"][key]["status"] == "fitted" and base["outer"][key]["q_k_blocks"] > 0
+
+    # rows(t_k): no probe of fold k; the comparisons behind them have no fold-k
+    # template either; and the fitting rows are bit-identical after the change
+    rows_b, rows_m = base_tr.rows(t_k), mod_tr.rows(t_k)
+    assert not (fold[p1.acq_group[rows_b["probe"]]] == k).any()
+    it = p1.internal(np.isin(fold, t_k))
+    assert not (fold[p1.acq_group[it.imp_r]] == k).any()
+    assert not (fold[p1.col_group[it.imp_c]] == k).any()
+    assert not (fold[p1.group[it.gen_rows]] == k).any()
+    for name in ("s", "probe", "y", "w", "mean", "sd"):
+        assert np.array_equal(rows_b[name], rows_m[name]), name
+
+    # lam_k, f1_k and the inner models behind Q_k: exactly identical
+    ob, om = base["outer"][key], mod["outer"][key]
+    assert om["status"] == "fitted"
+    assert om["lambda"] == ob["lambda"]
+    assert om["f1"] == ob["f1"]
+    assert om["inner"] == ob["inner"]
+    assert om["q_k_blocks"] == ob["q_k_blocks"]
+    lam_b, _ = base_tr.select(t_k)
+    lam_m, _ = mod_tr.select(t_k)
+    assert lam_b == lam_m == ob["lambda"]
+    assert base_tr.fit(t_k, lam_b).as_dict() == mod_tr.fit(t_k, lam_m).as_dict()
+    q_b, q_m = _q_k(base_tr, k), _q_k(mod_tr, k)
+    assert np.array_equal(q_b.starts, q_m.starts)
+    assert np.array_equal(q_b.posterior, q_m.posterior)
+    assert len(q_b.starts) == ob["q_k_blocks"]  # the rebuilt map is the trainer's own
+
+    # fold k's held-out data and calibration loss do change
+    assert not np.array_equal(base_tr.held(k).gen_s, mod_tr.held(k).gen_s)
+    eps = rq6._key(ISO_CFG.epsilon)
+    loss_b = base["calibration"]["loss_k"][eps][key]
+    loss_m = mod["calibration"]["loss_k"][eps][key]
+    assert loss_b is not None and loss_m is not None and loss_m != loss_b
+
+    # the change is visible where fold k is allowed: the final model (all folds)
+    # and every other outer fold whose fitting set contains fold k
+    assert mod["final"]["f1"] != base["final"]["f1"]
+    for j in t_k:
+        if base["outer"][str(j)]["status"] == "fitted":
+            assert mod["outer"][str(j)]["f1"] != base["outer"][str(j)]["f1"], j
+
+
+def test_every_model_selection_in_training_uses_the_planned_fold_sets(iso_p1, monkeypatch):
+    """The lambda choices themselves, recorded call by call (a leak that happened
+    to pick the same lambda would change no output): once on all five folds (the
+    final model), once on each outer fitting set t_k, and once on each inner set
+    t_k minus j - never a set holding the fold it is evaluated on."""
+    p1, keep, fold = iso_p1
+    calls: list[tuple] = []
+    original = rq6.Trainer.select
+
+    def recording(self, folds):
+        calls.append(tuple(folds))
+        return original(self, folds)
+
+    monkeypatch.setattr(rq6.Trainer, "select", recording)
+    tr = rq6.Trainer(p1, keep, ISO_CFG)
+    out = tr.train()
+    usable = [k for k in rq6.FOLDS if tr.usable(k)]
+    assert usable == list(rq6.FOLDS)  # every fold usable, so the expectation is exact
+    assert all(out["outer"][str(k)]["status"] == "fitted" for k in rq6.FOLDS)
+    expected = Counter({rq6.FOLDS: 1})
+    for k in rq6.FOLDS:
+        t_k = tuple(f for f in rq6.FOLDS if f != k)
+        expected[t_k] += 1
+        for j in t_k:
+            expected[tuple(f for f in t_k if f != j)] += 1
+    assert Counter(calls) == expected

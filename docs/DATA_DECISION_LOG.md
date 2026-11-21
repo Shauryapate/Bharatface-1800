@@ -255,3 +255,34 @@ measures how often the audit is right and overrides it item by item; after the
 last decision, `noise freeze` writes the final list and the clean lists are
 rebuilt. Raw lists stay frozen and are always reported next to clean ones.
 Nothing in the dataset changes.
+
+---
+
+## D-016 — Meaning of registration-photo timestamp unknown
+
+**Date:** 2026-11-15 · **Decided by:** owner decision: recorded as an acknowledged, unresolved limitation · **Resolution:** pending confirmation from the attendance-system/data owner
+**Evidence:** a registration photo's `captured_ms` is the epoch-millisecond
+number parsed from its file name (pattern `profile_<epoch_ms>_<employee_id>`;
+`src/bharatface/data/records.py`, `PROFILE_NAME` and `parse_filename`). The
+only check is a plausible range (2001–2100; 0 failures in phase 2); no EXIF or
+file-system time is read. No source documentation establishes whether the
+number represents capture, upload, synchronisation, replacement or actual
+registration time. Phase-7 RQ4 uses each person's earliest registration-photo
+timestamp as its elapsed-time reference; 385 of 4,083 raw probes (9.4 %)
+precede it (clean 379, clean-sface 354) and were excluded by the frozen
+protocol. Counts from the P4 metadata; no image or individual record was
+inspected.
+
+**Decision:** the timestamp is treated as an unverified reference time, not as
+a verified registration or capture date. Nothing in the dataset, the frozen
+plan, the protocols or the recorded results changes. Consequences, recorded
+with the results (`phases/PHASE_07_CORE_STUDIES.md` §6.4):
+
+- the uncertainty affects the interpretation of elapsed-time bins, H4b
+  testability and probe selection;
+- the within-person H4a slope is insensitive to a constant per-person
+  timestamp offset, but remains conditional on probe selection;
+- RQ1 and RQ2 do not depend on this timestamp.
+
+Resolution requires confirmation from the attendance-system/data owner of what
+the number records. That confirmation is a non-blocking follow-up.

@@ -173,6 +173,13 @@ def world(tmp_path_factory):
     (src / "bharatface" / "vision" / "models.yaml").write_text(yaml.safe_dump(registry))
     pending = out / "pending"
     pending.mkdir()
+    manifest = out / "approved-code.sha256"  # A119: a synthetic approval of the six copies
+    manifest.write_text(
+        "".join(
+            f"{x.sha256_file(src / x.module_path(m).removeprefix('src/'))}  {x.module_path(m)}\n"
+            for m in sorted(x.MODULES)
+        )
+    )
     return {
         "root": root,
         "config": config,
@@ -181,6 +188,8 @@ def world(tmp_path_factory):
         "models": models,
         "src": src,
         "pending": pending,
+        "manifest": manifest,
+        "anchor": x.sha256_file(manifest),
     }
 
 
@@ -240,6 +249,8 @@ def test_the_rehearsal_runs_the_real_cli_one_pipeline_at_a_time(world, built):
             world["sha"],
             world["models"],
             world["src"],
+            world["manifest"],
+            world["anchor"],
         )
         assert result["check"] == "passed" and result["rows"] > 0
     arc_dir = world["cfg"]["stores"][arc]["directory"]
@@ -264,6 +275,8 @@ def test_the_rehearsal_runs_the_real_cli_one_pipeline_at_a_time(world, built):
             world["sha"],
             str(world["models"]),
             str(world["src"]),
+            str(world["manifest"]),
+            world["anchor"],
         ],
         capture_output=True,
         text=True,
@@ -284,11 +297,58 @@ def _store(world, pipeline):
     return world["root"] / "embeddings" / world["cfg"]["stores"][pipeline]["directory"]
 
 
-def _gate(world, built, pipeline):
+def _gate(world, built, pipeline, manifest=None, anchor=None):
     att = built[pipeline]["attempt"]
     return r0_gate.check(
-        world["root"], att, pipeline, world["config"], world["sha"], world["models"], world["src"]
+        world["root"],
+        att,
+        pipeline,
+        world["config"],
+        world["sha"],
+        world["models"],
+        world["src"],
+        world["manifest"] if manifest is None else manifest,
+        world["anchor"] if anchor is None else anchor,
     )
+
+
+def test_the_check_refuses_code_that_is_live_but_not_approved(world, built, tmp_path):
+    """A119 (F4): the store's recorded code hashes equal the live source - the old,
+    self-referential check passes - but the approved manifest names other code."""
+    pipeline = world["cfg"]["pipelines"][0]
+    lines = world["manifest"].read_text().splitlines()
+    lines[0] = "0" * 64 + lines[0][64:]  # one module approved with another digest
+    other = tmp_path / "approved-code.sha256"
+    other.write_text("\n".join(lines) + "\n")
+    with pytest.raises(SystemExit, match="approved code hash"):
+        _gate(world, built, pipeline, other, x.sha256_file(other))
+
+
+@pytest.mark.parametrize(
+    "content, anchor, match",
+    [
+        (None, "0" * 64, "does not match its approved hash"),  # the anchor names another file
+        (None, "", "does not match its approved hash"),  # no anchor
+        ("0" * 64 + " src/x.py\n", None, "malformed"),  # one space: not sha256sum format
+        ("0" * 64 + "  src/x.py\n" + "1" * 64 + "  src/x.py\n", None, "malformed"),  # twice
+    ],
+)
+def test_the_check_refuses_a_manifest_that_is_not_the_approved_one(
+    world, built, tmp_path, content, anchor, match
+):
+    pipeline = world["cfg"]["pipelines"][0]
+    manifest = world["manifest"]
+    if content is not None:
+        manifest = tmp_path / "approved-code.sha256"
+        manifest.write_text(content)
+    with pytest.raises(SystemExit, match=match):
+        _gate(
+            world, built, pipeline, manifest, x.sha256_file(manifest) if anchor is None else anchor
+        )
+    link = tmp_path / "link.sha256"
+    link.symlink_to(world["manifest"])
+    with pytest.raises(SystemExit, match="missing or a symlink"):
+        _gate(world, built, pipeline, link, world["anchor"])
 
 
 @pytest.mark.parametrize(
@@ -496,7 +556,9 @@ def _bash(script, *args, **env):
     )
 
 
-@pytest.mark.parametrize("script", ["common.sh", "r0-step.sh", "r0-rehearsal-setup.sh"])
+@pytest.mark.parametrize(
+    "script", ["common.sh", "r0-step.sh", "r0-rehearsal-setup.sh", "r0-manifest.sh"]
+)
 def test_the_scripts_parse(script):
     assert subprocess.run(["bash", "-n", str(OPS / script)]).returncode == 0
 
@@ -528,6 +590,8 @@ def test_the_step_script_refuses_before_any_docker_call(tmp_path):
         R0_REHEARSAL_DIR=str(w),
     )
     assert r.returncode == 0, r.stderr
+    assert "NOT owner-approved" in r.stdout  # A119: its manifest is synthetic
+    assert (w / "approved-code.sha256").is_file() and (w / "manifest.sha256").is_file()
     store = w / "private" / "embeddings" / "sface__scrfd__train"
     assert store.is_dir() and not any(store.iterdir())
     r = _bash("r0-rehearsal-setup.sh", R0_REHEARSAL_DIR=str(w))

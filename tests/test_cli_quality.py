@@ -6,6 +6,7 @@ import json
 
 import pytest
 from conftest_quality import build_quality_lists, make_quality_world
+from test_quality import bound_appendix
 
 from bharatface.cli import main
 from bharatface.privacy import access_log
@@ -97,7 +98,15 @@ def test_quality_commands_end_to_end(tmp_path, monkeypatch, capsys):
         code, _, _, err = run("study", "rq3", "--bootstrap", "50")
         assert code == 1 and "appendix is pending" in err
 
-    code, out, text, _ = run("study", "rq3", "--bootstrap", "50", "--lists", "clean,clean-sface")
+    # MEDIUM-1: the real completed appendix binds six exact models; these synthetic
+    # ones, fitted under the current plan hash, are refused on the gated CLI path.
+    code, _, _, err = run("study", "rq3", "--bootstrap", "50", "--lists", "clean")
+    assert code == 1 and "fitted under another RQ3 plan" in err
+
+    with bound_appendix(private):  # TEST ONLY: the appendix bound to these models
+        code, out, text, _ = run(
+            "study", "rq3", "--bootstrap", "50", "--lists", "clean,clean-sface"
+        )
     assert code == 0, text
     assert out["verdict"]["pipeline"] == "arcface_r50@scrfd"
     assert set(out["verdict"]["by_list"]) == {"clean", "clean-sface"}

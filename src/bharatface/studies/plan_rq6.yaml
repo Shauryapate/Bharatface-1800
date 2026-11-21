@@ -1,0 +1,444 @@
+# Phase 9 analysis plan: RQ6, learned components on frozen embeddings.
+# Separate from plan.yaml (phase 7) and plan_rq3.yaml (phase 8); neither changes.
+#
+# Decisions finalised 2026-11-18 (A108). This file becomes frozen when the owner
+# approves its SHA-256; the hash is then recorded in A108 and pinned in
+# studies/plan_rq6.py (phase 9.1), which refuses any other hash. Every model and
+# run records it. When this file was written no RQ6 number existed on any real
+# data: no RQ6 model, map, score or count had been computed.
+#
+# Training-only values (delta, Q summaries, thinning and fold counts, fit
+# diagnostics, model hashes, the precision projection) and the synthetic
+# benchmark record go in plan_rq6_appendix.yaml, with its own hash, so filling
+# them never changes this file's hash.
+#
+# Synthetic tests and benchmarks check code and feasibility; they are not
+# evidence of statistical validity on the real data.
+
+version: rq6/v1
+split: val            # evaluated once, after every training-only step is frozen
+train_split: train    # the only split models, maps, delta and lambda come from
+test_split: sealed    # never read, never scored (opened once, in phase 11)
+bootstrap: {replicates: 1000, seed: 20261112, level: 0.95, unit: identity}
+operating_point_fmr: 0.001
+
+rq6:
+  question: Can small models trained on frozen embeddings narrow the cross-quality gap?
+  hypothesis: >-
+    Quality-aware score fusion lowers cross-quality FNMR on unseen identities;
+    calibration makes scores usable as probabilities.
+  pipelines:
+    primary: sface@scrfd           # the RQ6 verdict
+    secondary: arcface_r50@scrfd   # same rules, own models, reported apart; phase-10 reference
+  excluded_pipelines: [sface@yunet]
+  lists:
+    report: [raw, clean, clean-sface]
+    decide: [clean, clean-sface]   # a verdict stands only if both give it
+    training: matched
+    require_final_exclusions: true
+  levels: {primary: end_to_end, secondary: comparison}
+  projection_head: deferred        # not in phase 9 (A8 would need PyTorch)
+
+  pipeline_selection:   # A108
+    basis: >-
+      training-only power. The frozen RQ3 precision appendix (plan_rq3.yaml,
+      computed from the training split; validation contributed only its
+      number of people, 357) projects P1 comparison-level validation failures
+      of SFace + SCRFD at 225.5 from 64.3 people (clean) and 139.5 from 54.3
+      (clean-sface), and of ArcFace R50 + SCRFD at 17.6 from 5.0 people (clean)
+      and 20.6 from 7.2 (clean-sface). Only SFace is projected to meet the
+      estimability rule below on both decide lists.
+    disclosure: >-
+      The phase-7 RQ1 validation results were known when this choice was made
+      (ArcFace clean-list gap intervals include 0; SFace gap intervals lie above
+      0). They are not the basis of the choice. The RQ6 statistics (fusion
+      change D, calibration loss) had not been computed on any data.
+    reverses: the owner decision of 2026-11-18 morning (ArcFace primary), after an independent review
+    projection_caveat: >-
+      the projections count comparison-level P1 failures over RQ3's population;
+      RQ6's population M is smaller and its primary level is end to end
+
+  validation_use: >-
+    Every tuning choice (lambda, fold models, Q, delta) is made by
+    person-grouped cross-validation inside the training split. The validation
+    split is read once, by the final study run, after this plan and the
+    appendix are frozen; no validation label, score or count feeds back into
+    any choice. Fit commands refuse val and test; the study refuses train and test.
+
+  rq3_dependency: >-
+    RQ3 was inconclusive (2026-11-16). RQ6 does not depend on that verdict: it
+    uses the frozen quality-features/v1 tables as inputs, not the RQ3 models or
+    their predictions, and says nothing about RQ3.
+
+  assumptions:
+    - Training and validation identities come from the same target population (identity-hash split).
+    - Pooled out-of-fold scores from different fold models are comparable enough to calibrate together; per-fold score quantiles are reported.
+    - The thinning hash behaves as uniform and independent of the score.
+
+  inputs:
+    score: s = cosine of two unit embeddings (P1 probe vs template; P2 punch vs punch), float32 as in phase 4
+    template: maximum cosine over the person's registration photos (A64)
+    features:
+      version: quality-features/v1 (plan_rq3.yaml)
+      set: the 17 M-primary features (pixel and geometry families), punch photos only
+      tables:
+        features-train: 0011106fbcdaccaf4240292bd071f5bfab6276b76b67f65991464df674af44c8
+        features-val: c562c2c47fdf18747458cec2507044cdeb61f38f73d47cb639de2fee33c18e81
+      note: the two tables cover every P1 probe and P2 photo; no registration-side feature; no new extraction
+    never_used: [RQ3 model predictions, blur family, detector confidence,
+                 registration timestamps (D-016), identity, embeddings beyond s]
+    train_lists:   # R1 (PHASE_08 section 13), P1 content hashes
+      train: 40367995abd5d9b69157c40cd738e93fae6ac7e605d34629df8d6812bc57a49c
+      train-clean: 50004068968f208773eb6452000d906417afc36de2ee74f4a58a79b668a7da60
+      train-clean-sface: 140a440402a9a22815935a2e2aa1390f928c8291d2755bd953b939805ddb2f76
+    exclusions:    # final phase-6 exclusion lists, reused by phase 7 and 8
+      clean: e9994355a18b67123f988bde11f71b4494f3b872ee86f8245803d8db5c291316
+      clean-sface: 8a7c7b0f8ae219c96e39932a35255c4a13e7770c9ec688cec0b24e8f75f10a7f
+    val_lists: phase-7 frozen raw, clean and clean-sface P1 and P2 lists (hashes read from their meta and recorded by every run)
+    embeddings:
+      fit: >-
+        training-only stores sface__scrfd__train and arcface_r50__scrfd__train,
+        built by 'fusion embed' from the union of the three training lists' P1
+        image ids and roles, in ascending image-id order, one row per image; an
+        image without a SCRFD crop is not embedded and is counted; only those
+        crops and the model weights pinned in vision/models.yaml are read; no
+        shared store, index, detection record, catalogue, research set or split
+        table is read. Each store records its weights hash, code-file hashes and
+        runtime versions, batch and thread settings, ordered hashes of the
+        requested and embedded image ids and roles, an ordered hash of the exact
+        crop bytes embedded, and requested, embedded and skipped counts by reason
+        and role; no image and no per-image report.
+      fit_checks: >-
+        the fit verifies each store itself and refuses it unless its vectors and
+        index match their recorded hashes, its model_sha256 equals the pin, its
+        rows are exactly the training union's images with their pids and roles
+        minus images without a crop (only registrations or feature-incomplete
+        punches may lack one), every feature-complete training punch has a
+        vector, both stores hold the same images, and for each pipeline and list
+        the eligible training probes, people, failures and failing people equal
+        RQ3's frozen training counts; it records each store's whole vectors.npy
+        SHA-256 (training rows only; no claim about the shared stores)
+      isolation: >-
+        the store build and the fit read only the training configuration named
+        below, the training lists' P1 and P2 tables, the training feature table
+        and its meta, the training crops and pinned weights (store build only)
+        and the training stores; they read neither this file nor plan_rq3.yaml,
+        no list meta.json, and no validation or test data, metadata or derived
+        value. The pinned P1 hashes stand for the final-exclusion training lists
+        (lists.require_final_exclusions); every training P1 and P2 table must
+        equal its pinned content hash (protocols content_hash), and every photo
+        of a P2 table must be a P1 probe of the same person. The fit outputs only
+        the training-side parts of the precision projection; its validation-size
+        step is not done by the fit (A110)
+      training_config:
+        file: plan_rq6_train.yaml
+        sha256: 452944d854f320e2c647d2d7acb67403289072acb59a1fd5e77f12e658b6fd97
+      study: fixed by a further amendment before the validation run (A110)
+    hash_check: any input whose hash differs from the value above (or from the one recorded at fit) refuses the run
+
+  representation:
+    verification_path: >-
+      every FNMR quantity (H6a, G, L, R, the model-selection objective, the C1
+      check) uses the unchanged phase-4 VerificationData, which casts to
+      float32; B0 is natively float32; for F1 the number of distinct float64
+      scores merged by the cast is reported; ties are never split
+    calibration_path: >-
+      Q and Q_k fitting and application, Cllr, Cllr_min and delta use float64
+      scores, never cast; s enters as float32 promoted exactly to float64; tie
+      groups are exact float64 equality
+    nonfinite: any non-finite calibration-path score makes the list inconclusive
+
+  fitting_set: >-
+    Every fit names its fitting identities S; its rows are genuine comparisons
+    of S's probes and impostor comparisons whose probe and template person are
+    both in S. Feature means and SDs, tau, the thinned sample, C1 and lambda
+    (chosen only inside S) come from S's rows alone.
+  held_out: >-
+    A set H disjoint from S is scored only on H-internal comparisons (genuine of
+    H's probes; impostors with both people in H); cross-set pairs are never scored.
+
+  systems:
+    B0: s
+    C1:
+      model: L = a + b s; unpenalised logistic regression on S's P1 rows, balanced classes
+      pre_checks: >-
+        on positive-weight rows only - refused as degenerate if one class or
+        constant s; refused as separation unless the scores overlap in both
+        directions, i.e. min genuine s < max impostor s AND max genuine s > min
+        impostor s (ties at the boundary count as separation; no finite
+        maximum-likelihood estimate exists in either direction)
+      fit: damped exact Newton with Armijo (as the optimiser section), from zero, max |gradient| < 1e-8 within 100 iterations
+      post_checks: refused if b <= 0 or |ln b| > 50
+      propagation: a refused C1 refuses F1 on the same S with the same reason; no fallback start
+    F1: z = b0 + c.x + exp(eta) s, eta = g0 + g.x (x standardised with S's statistics); slope > 0 always; never clipped
+    F1_cal: L = logit(Q(z)), Q = the final training PAV map; |L| <= ln((1 - epsilon) / epsilon)
+    P1_application: x = the probe's features
+    P2_application: >-
+      transfer of the P1-trained F1 and Q, not a separately trained model -
+      z(i,j) = b0 + c.(x_i + x_j)/2 + 0.5 [exp(eta_i) + exp(eta_j)] s_ij
+    miss_score: >-
+      -inf for B0, C1 and F1, genuine side only, verification path only; never an
+      impostor score; no genuine mean is reported for data containing -inf
+
+  impostor_thinning:
+    nature: deterministic pseudo-random thinning; a fixed rule on identifiers, not a randomised design
+    tail: every S impostor with s >= tau, tau = the ceil(0.99 N_S)-th smallest S impostor cosine (no interpolation; ties at tau included); weight 1
+    remainder: >-
+      an S impostor with s < tau is kept iff h mod 100 == 0, h = integer of the
+      first 16 hex digits of sha256("rq6-imp/v1:" + probe image_id + ":" + template pid)
+    inclusion_probability: (2^64 + 84) / (100 x 2^64) if h is uniform (residue 0 occurs 184467440737095517 times in 2^64)
+    weight: w* = 100 x 2^64 / (2^64 + 84) = 100 - 4.55e-16; its nearest float64 is exactly 100.0
+    claim: >-
+      conditional on h uniform and independent of s, the weighted sum is a
+      Horvitz-Thompson estimate unbiased for the sum over all S impostors; for one
+      data set the selection is fixed; no design-based unbiasedness is claimed
+    reported: N_S, m, tau, tail count and ties at tau, remainder count, kept count, keep rate, N_hat = n_tail + w* n_kept, N_hat / N_S
+    class_balance: genuine rows 0.5 / n_gen; impostor rows 0.5 x weight / N_hat
+    estimand: comparison-weighted log-loss; person-level uncertainty only through the identity bootstrap at evaluation
+    privacy: the hash input is held in memory only; no identifier is written to any output
+
+  optimiser:   # damped exact Newton; constants from the synthetic benchmark recorded in the appendix
+    objective: sum_r w_r [log(1 + e^z_r) - y_r z_r] + lambda/2 (||c||^2 + ||g||^2); b0, g0 unpenalised; logaddexp; p = 0.5 (1 + tanh(z/2))
+    gradient: J' r + lambda (0, c, 0, g); J = [u, e^eta s u], u = [1, x], r = w (p - y)
+    hessian: J' diag(w p (1 - p)) J + sum_r r_r e^eta_r s_r u_r u_r' (in the (g0, g) block) + lambda diag(0, 1, 0, 1)
+    step: >-
+      (H + mu I) d = -gradient by Cholesky with the first mu in {0, 1e-8, ..., 1e2}
+      that succeeds (else refused); Armijo (decrease >= 1e-4 t |gradient'd|, t >= 2^-30, else refused)
+    start: c = 0, g = 0, b0 = a, g0 = ln b from C1 on the same S
+    converged: max |gradient| < 1e-8
+    max_iterations: 100
+    bounds: refused if any S row has |eta| > 50 at any iterate, or any non-finite value
+    pre_checks: those of C1 (shared rows), plus no usable feature
+    refusal: freezes nothing; never retried; reason recorded - data degeneracy (one class, constant score, separation, no usable feature) or numerical failure (non-positive C1 slope, non-finite value, eta bound, damping exhausted, line search failed, iteration cap)
+    not_claimed: global optimality
+    lambda_grid: [0.0001, 0.001, 0.01, 0.1, 1.0, 10.0]
+    folds: int(sha256("rq6-folds/v1:" + pid)[:16], 16) mod 5; every probe of a person in one fold; inner levels reuse them
+
+  model_selection:
+    objective: >-
+      mean held-out end-to-end P1 FNMR at FMR 0.001 (verification path) over the
+      folds of the fitting set; each held-out fold on its internal comparisons;
+      threshold from the full eligible held-out internal impostor set, never the thinned sample
+    usable_fold: ">= 1 genuine and >= 10,000 internal impostor comparisons"
+    minimum_usable: 5-fold 3, 4-fold 3, 3-fold 2; otherwise the dependent fit is refused
+    tie: the larger lambda
+    final_model: F1_final on all training identities, lambda by 5-fold selection
+
+  calibration:   # calibration path, float64
+    epsilon: 1.0e-4   # predeclared numerical posterior bound; |LLR| <= 9.21
+    pav: >-
+      weighted isotonic regression of y on exactly equal float64 score groups;
+      weights genuine 0.5 / N_gen, impostor 0.5 / N_imp, counts of that pooled
+      fitting set (comparison-weighted, not identity-weighted); posteriors bounded
+      to [epsilon, 1 - epsilon]; lookup by the largest fitted score <= the score,
+      below range -> lowest block, above range -> highest block
+    oof_scores: >-
+      per outer fold k - lambda_k by 4-fold selection inside T_k, F1_k on T_k,
+      scores of fold k's internal comparisons (all eligible, no thinning)
+    final_map: Q = PAV on the pooled oof scores and training labels; at least 3 of 5 folds usable, else Q not estimable and H6b inconclusive
+    applied: Q on F1_final validation scores (P1; P2 as transfer); no validation label used
+    delta:
+      procedure: >-
+        per outer fold k - for each inner fold j of T_k, lambda_kj by 3-fold
+        selection inside U_kj = T_k minus j, F1_kj on U_kj, scores of j's internal
+        comparisons; Q_k = PAV on those pooled over usable j (>= 3 of 4), same
+        weights and epsilon; loss_k = Cllr(fold k; logit(Q_k(F1_k score))) -
+        Cllr_min(fold k; F1_k score)
+      value: mean of the defined loss_k (>= 3 of 5, else not estimable); fixed in the appendix before validation
+      reported: each loss_k, range and SD (descriptive)
+      leniency: >-
+        delta may be lenient - evaluation folds hold fewer identities than
+        validation, Q_k is fitted on less data than Q, in-sample Cllr_min is more
+        optimistic on smaller sets; disclosed, not compensated
+    diagnostics: per-fold and validation F1 score quantiles (5/25/50/75/95 %); share of scores outside each map's fitted range; float32 merges on the verification path
+    sensitivity: everything above at epsilon 1e-5 and 1e-3, delta(epsilon) paired with Cllr_cal(epsilon); report only
+    also_reported: the same for C1 (descriptive)
+
+  cllr_min_computation:
+    definition: weighted PAV on exactly equal float64 score groups, no rounding, in the point estimate and every replicate
+    method: >-
+      sort once; tie groups by exact equality; consecutive single-class groups
+      merged into runs (mixed groups never merged); per replicate - gather
+      weights, sum per run, weighted PAV; equivalent to PAV on all tie groups for
+      any non-negative weights (convex-minorant argument; tested against
+      brute-force PAV, tolerance 1e-9 bits)
+    undefined: a replicate with zero genuine or zero impostor weight - counted, no value
+
+  populations:
+    A_phase7: phase-7 RQ1 exactly - cross_quality.common_identities(tables), P1 and P2 restricted, sorted order
+    M_matched: A minus punches lacking an M-primary feature, common_identities re-applied (sorted); confirmatory
+    F_full: all P1 people of the list minus feature-incomplete punches (descriptive)
+    end_to_end: acquisition / enrolment failures enter as genuine -inf; impostor sets are the comparison-level ones
+    missing_features: counted; above 1 % of the list's acquired punches the list is inconclusive
+
+  reproduction_gate:
+    rule: >-
+      cross_quality.evaluate (phase-7 code, unchanged) on A for both RQ6
+      pipelines and all lists must equal the reference run's metrics.json
+      (points and 95 % bounds, both levels, 6 decimals); any difference stops
+      the study; B0 on M is reported separately, no equality required
+    reference_run: study-rq1-val-2026-11-15T04-49-12
+    reference_metrics_sha256: 5e37d803119c37b438c1b77bd12e6c85366f468f8923895092289c3abc9227fe
+    reference_plan_sha256: 10f322281481de3f90d2e2de227908ce907d20a42f36dc1ef6536ef82127ea6f
+    hash_check: a reference file with any other hash refuses the study
+
+  fnmr:
+    function: phase-4 VerificationData.summary((0.001,), weights), unchanged
+    weights: genuine = its person's draws; impostor = product of the two people's draws
+    threshold: >-
+      per system x protocol x list x replicate - the first impostor (descending)
+      whose cumulative weight exceeds 0.001 x total impostor weight x (1 + 1e-12);
+      accept iff score > its value (ties rejected); FNMR = genuine weight <= it / genuine weight
+    estimable: 0.001 x impostor comparisons >= 10; replicates without genuine or impostor weight undefined and counted
+
+  genuine_failure_minimum:   # A108 (U7)
+    rule: >-
+      at least 20 baseline (B0) genuine failures from at least 10 distinct
+      people, counted on population M of each decide list, end to end, at the
+      point (unbootstrapped) B0 threshold for FMR 0.001 from the impostor
+      comparisons of M for that protocol and list - the same threshold as the
+      point FNMR
+    applies_to: >-
+      H6a - the P1 count; gap quantities (G_B0, G_F1, L, R) - the P1 count and
+      the P2 count, each separately; a list failing a required count is not
+      estimable for that quantity
+    not_applies_to: H6b (Cllr uses every genuine comparison, not only failures)
+    counted_on: B0 only, so the gate does not depend on the system under test
+    reported: failure and failing-person counts per pipeline, protocol, list and level (comparison level too); people counts under 10 written "<10"
+    origin: the rule of plan_rq3.yaml (A104), reused unchanged
+
+  c1_invariance_check: >-
+    point only - C1 through the same VerificationData as B0 (float32 cast,
+    threshold, ties), P1 and P2, both levels, M; FNMR(C1), FNMR(B0), difference
+    and distinct scores lost to ties reported; never forced equal
+
+  draws: one bootstrap.draws(len(M people), 1000, 20261112) per pipeline x list, shared by B0, F1, F1_cal, P1, P2, FNMR, Cllr, G, L, R
+
+  h6a_fusion:
+    population: M, P1, end to end; F and comparison level descriptive
+    statistic: D = FNMR_P1(F1) - FNMR_P1(B0), per replicate (paired, shared draws)
+    supported: interval entirely below 0 on both decide lists
+    not_supported: interval entirely above 0 on either decide list
+    inconclusive: otherwise, not estimable (fnmr or genuine_failure_minimum), or F1_final refused
+
+  gap:   # phase-10 inputs and description; no RQ6 verdict
+    population: M, end to end
+    gaps: G_B0 = FNMR_P1(B0) - FNMR_P2(B0); G_F1 = FNMR_P1(F1) - FNMR_P2(F1), per replicate
+    components: dP1 = FNMR_P1(F1) - FNMR_P1(B0); dP2 = FNMR_P2(F1) - FNMR_P2(B0); always reported
+    applicable: >-
+      only when the 95 % interval of G_B0 lies entirely above 0 and
+      genuine_failure_minimum holds for P1 and P2; otherwise L and R are "not
+      applicable" (an interval below 0 is reported as "cross-quality matching is
+      not harder"), and only G_B0, G_F1, dP1 and dP2 are reported
+    L:
+      definition: L = G_F1 - 0.5 G_B0, per replicate; no division
+      meaning: L > 0 if and only if fusion recovered less than half of the baseline gap
+      undefined: a replicate with an undefined rate - counted, no value
+    R_descriptive:
+      definition: R = (G_B0 - G_F1) / G_B0 = (dP2 - dP1) / G_B0, the share of the gap recovered
+      replicate_rules: undefined rate -> counted, no R; G_B0 <= 0 -> counted, no R
+      role: descriptive only; its interval can be heavy-tailed when G_B0 is small; R > 1 and R < 0 reported as is
+    transfer_flag: if the dP2 interval lies above 0, the gap change is stated to include worse same-quality matching
+
+  h6b_calibration:
+    score: F1_cal on comparison-level comparisons of M (failure counts reported)
+    cllr: 0.5 [sum_gen w log2(1 + e^-L) / sum_gen w + sum_imp w log2(1 + e^L) / sum_imp w], shared draws, float64
+    cllr_min: exact (cllr_min_computation) on the uncalibrated float64 F1_final scores z, same comparisons and weights
+    cllr_cal: Cllr - Cllr_min, P1 and P2 separately, never pooled
+    decides: P1 Cllr_cal on M
+    delta: fixed, training-derived (calibration.delta); validation intervals condition on it
+    supported: 95 % upper bound <= delta on both decide lists (a one-sided 97.5 %-equivalent rule)
+    not_supported: 95 % lower bound > delta on either decide list
+    inconclusive: otherwise, or delta or Q not estimable, or F1_final refused
+    descriptive: [P2 Cllr_cal (transfer), C1 on P1 and P2, F1 raw-logistic Cllr, reliability diagrams (10 equal-count bins), epsilon sensitivity]
+    validation_eta: if any validation |eta| > 50, the count is reported; a non-finite score makes the list inconclusive
+
+  p2_transfer: >-
+    P2 is a transfer evaluation of the P1-trained F1 and Q, not a separately
+    trained confirmatory model, and decides nothing alone; both sides are punches,
+    so neither F1 nor Q saw such pairs; dP2, P2 calibration and slope quantiles on
+    P1 probes vs P2 pairs are reported
+
+  verdict:
+    per_pipeline: supported only if H6a and H6b are supported; not supported if either is; otherwise inconclusive
+    primary: sface@scrfd (the RQ6 verdict)
+    secondary: arcface_r50@scrfd (same rules, own models, reported apart; never changes the primary verdict)
+    lists: a verdict stands only if both decide lists give it; otherwise inconclusive (depends on the cleaning model); raw is descriptive
+    multiplicity: one primary pipeline; within it every component must be supported on both decide lists, so no correction is applied
+
+  phase10_inputs:   # development plan section 7 wording unchanged; RQ6 decides nothing about fine-tuning
+    model: arcface_r50@scrfd (reference baseline) with its own F1
+    target: none set (owner, 2026-11-18)
+    condition_1: the paired interval of G_F1 lies entirely above 0 on both clean lists
+    condition_2: >-
+      only where gap.applicable holds, else "not applicable"; holds if the lower
+      95 % bound of L lies above 0 on both clean lists (less than half of the
+      gap recovered); R is reported beside it, descriptive
+    not_established: a list fails or the lists disagree; a quantity not estimable or not applicable; F1_final refused
+    conditions_3_4: outside RQ6
+    also_reported: the same quantities for sface@scrfd, no decision role
+    expectation: ArcFace's clean-list gap intervals include 0 (phase-7 RQ1), so condition 1 is expected not met and condition 2 not applicable
+
+  precision_projection:   # filled in the appendix from training only, before validation
+    content: >-
+      per pipeline and decide list - training B0 failures and failing people
+      (P1 and P2, end to end and comparison level); projected validation counts =
+      training counts x (validation people / training people); out-of-fold paired
+      D on training with an identity-bootstrap interval, and the projected
+      validation half-width = training half-width x sqrt(training people /
+      validation people)
+    role: stated before validation so a "not estimable" or inconclusive result is read as limited power, not as no effect; changes no rule
+
+  forget:
+    invalidation: >-
+      'forget' rewrites quality/features-*.parquet and the protocol lists, so their
+      hashes change; every RQ6 model, map and appendix value fitted before then
+      no longer matches its inputs and the study refuses until features are
+      rerun and everything is refitted (as for RQ3)
+    coverage: every RQ6 table that holds a pid or image_id (if any is written) must be added to forget.PID_TABLE_GLOBS in phase 9.1, with a test
+
+  privacy:
+    - Aggregates only in outputs; groups under 10 people written as "<10"; every output passes the export gate (A107 identifier rules).
+    - No pid, image id, path or employee id in any output, log line or model file; models hold coefficients, standardisation constants, PAV breakpoints and counts only.
+    - The thinning and fold hashes read identifiers in memory only.
+    - Fit commands refuse val and test; the study refuses train and test, before the private folder is opened.
+    - Every real-data step runs in the no-network lab container, one owner-approved step at a time, logged in access.log.
+    - No employee photo or crop is opened or displayed; RQ6 reads embeddings, feature tables and protocol lists only.
+
+  synthetic_tests:   # required in phase 9.1, before any real-data step
+    - Each test uses generated data only; no private file is opened.
+    - C1 - the eight boundary cases (forward and reverse complete separation, ties at the boundary, minimal overlap, zero-weight rows, negative slope with overlap, constant score, one class), and refusal propagation to F1.
+    - Optimiser - gradient and Hessian against central differences; convergence on the benchmark cases; every refusal label reachable and classed as degeneracy or numerical failure.
+    - Thinning - inclusion probability and weight constants; deterministic selection; tail rule with ties at tau.
+    - Folds and leakage - fold assignment by person; held-out scoring on internal comparisons only; fitting statistics from S alone; fit refuses val and test, study refuses train and test.
+    - PAV and Cllr - hand-computed Cllr and Cllr_min; compressed PAV equals brute-force PAV within 1e-9 bits; undefined replicates counted.
+    - Representations - float32 merge count reported; calibration path never cast.
+    - Genuine-failure minimum - 19 failures, or 20 failures from 9 people, give not estimable; 20 from 10 give estimable; counted on B0 only; P1 and P2 checked separately for the gap.
+    - Planted worlds - planted quality-dependent failures give H6a supported; no quality signal gives not supported or inconclusive; miscalibrated scores give H6b not supported; separated data gives a refusal, not a fit.
+    - Gap - an interval above 0 computes L and R; an interval including or below 0 gives not applicable; L > 0 exactly when less than half is recovered; G_B0 <= 0 replicates counted for R.
+    - Reproduction gate - a changed phase-7 number, or a reference file with another hash, stops the study.
+    - Integrity - a changed input hash, plan hash or appendix hash refuses; forget makes the study refuse; outputs pass the export gate and contain no identifier.
+
+  appendix: >-
+    plan_rq6_appendix.yaml (pending) - delta and loss_k per epsilon, Q
+    summaries, thinning counts, fold counts, fit diagnostics and refusal
+    reasons, model hashes, the precision projection, and the synthetic
+    benchmark record that justifies the optimiser and Cllr_min constants
+
+  limitations:
+    - Probe-side quality only; F1 and Q are fitted on P1 and transferred to P2.
+    - The primary pipeline was chosen after the phase-7 RQ1 validation results were known, on training-only power; the RQ6 statistics themselves were unseen.
+    - ArcFace has essentially no clean-list gap (RQ1) and few failing validation people; its verdict is expected not estimable and its phase-10 conditions not met or not applicable.
+    - Validation intervals condition on the frozen models, Q and delta.
+    - delta may be lenient; disclosed, not compensated.
+    - Calibrator-to-model mismatch differs in scale (3/5 to 4/5 of training for delta; 4/5 to all for Q).
+    - Out-of-fold calibration uses fold-internal impostors only (about a fifth of training pairs).
+    - F1 is non-convex; deterministic from C1, not shown globally optimal; constants come from synthetic benchmarks.
+    - Separation or a non-positive C1 slope refuses the fit; on real data this is expected to be rare but is checked.
+    - The float32 verification path can merge distinct F1 scores; the count is reported.
+    - Thinning is deterministic; unbiasedness is conditional on the hash model.
+    - epsilon is a predeclared bound, not an optimum.
+    - RQ3 did not show the M-primary features beat blur or detector confidence.
+    - The ArcFace-built clean list can flatter ArcFace and the SFace-built list SFace; a verdict needs both; raw is descriptive.
+    - Validation is reused (RQ1-RQ4, RQ3, phase 10); only the phase-11 test is independent.
+    - SFace is permissively licensed (Apache 2.0); ArcFace weights are research-only. RQ6 results are research evidence, not deployment evidence; pretrained models, one company, CPU laptop.

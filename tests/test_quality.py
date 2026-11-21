@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import shutil
@@ -46,8 +47,46 @@ def _lab(root, *, exclusions=None, fit=True, **world_kw):
     return world
 
 
-def _run(root, **kw):
-    return rq3.run(root, replicates=RUN_REPS, require_appendix=False, **kw)
+def bound_plan(models_root):
+    """TEST ONLY: the real frozen plan, with its completed appendix re-pointed at the
+    synthetic models fitted in ``models_root`` (each one's own hash, and the plan
+    hash they were fitted under). The plan file is never read differently or
+    written; real appendix values other than the bindings are kept. With no
+    fitted models, the real plan is returned unchanged."""
+    plan = plan_rq3.load()
+    appendix = plan["rq3"]["precision_appendix"]
+    values, fitted_under = {}, set()
+    pipelines = plan["rq3"]["pipelines"]
+    for pipeline in (pipelines["primary"], pipelines["secondary"]):
+        for variant in plan["rq3"]["lists"]["report"]:
+            path = rq3.model_path(models_root, pipeline, variant)
+            if path.is_file():
+                payload = json.loads(path.read_text())
+                key = f"{pipeline}/{variant}"
+                values[key] = {**appendix["values"].get(key, {}), "model_sha256": payload["sha256"]}
+                fitted_under.add(payload["plan_sha256"])
+    if not values:
+        return plan
+    assert len(fitted_under) == 1, "synthetic models fitted under several plan hashes"
+    bound = {**appendix, "values": values, "models_fitted_under_plan_sha256": fitted_under.pop()}
+    return {**plan, "rq3": {**plan["rq3"], "precision_appendix": bound}}
+
+
+@contextlib.contextmanager
+def bound_appendix(models_root):
+    """TEST ONLY: while active, ``plan_rq3.load`` returns ``bound_plan(models_root)``."""
+    plan = bound_plan(models_root)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(plan_rq3, "load", lambda: plan)
+        yield plan
+
+
+def _run(root, bind_from=None, **kw):
+    """The study on a synthetic lab, its appendix bound to the models fitted in
+    ``bind_from`` (default: ``root``). A tampered copy is bound from the original,
+    so the tampering is what the study sees."""
+    with bound_appendix(bind_from or root):
+        return rq3.run(root, replicates=RUN_REPS, require_appendix=False, **kw)
 
 
 @pytest.fixture(scope="module")
@@ -612,7 +651,7 @@ def test_tampered_or_foreign_models_are_refused(supported_lab, tmp_path):
     payload["models"]["M-primary"]["beta"][0] += 1.0
     path.write_text(json.dumps(payload))
     with pytest.raises(common.StudyError, match="does not match its hash"):
-        _run(copy, lists=["clean"])
+        _run(copy, bind_from=root, lists=["clean"])
     for change in ({"split": "val"}, {"plan_sha256": "0" * 64}, {"list": "raw"}):
         p2 = {
             **json.loads(rq3.model_path(root, "arcface_r50@scrfd", "clean").read_text()),
@@ -621,7 +660,7 @@ def test_tampered_or_foreign_models_are_refused(supported_lab, tmp_path):
         p2["sha256"] = qm.canonical_hash(p2)
         path.write_text(json.dumps(p2))
         with pytest.raises(common.StudyError, match="refusing the frozen model"):
-            _run(copy, lists=["clean"])
+            _run(copy, bind_from=root, lists=["clean"])
 
 
 def test_models_are_never_fitted_on_validation_or_test(supported_lab, tmp_path):
@@ -798,4 +837,125 @@ def test_models_fitted_before_the_appendix_are_accepted_only_if_bound_by_hash():
         },
     }
     assert not rq3.plan_matches(payload, "arcface_r50@scrfd", "clean", pending)
-    assert rq3.plan_matches({"plan_sha256": plan["sha256"]}, "sface@scrfd", "raw", plan)
+    # Appendix pending (the A106 fitting workflow): the current plan hash is accepted.
+    assert rq3.plan_matches({"plan_sha256": plan["sha256"]}, "sface@scrfd", "raw", pending)
+    # MEDIUM-1: once the appendix is complete, the current plan hash is no route
+    # around the model-hash binding (was: accepted with no model hash at all).
+    assert not rq3.plan_matches({"plan_sha256": plan["sha256"]}, "sface@scrfd", "raw", plan)
+
+
+def _completed(appendix_change):
+    """The real plan with a completed appendix changed by ``appendix_change`` (test only)."""
+    plan = plan_rq3.load()
+    appendix = {**plan["rq3"]["precision_appendix"]}
+    appendix_change(appendix)
+    return {**plan, "rq3": {**plan["rq3"], "precision_appendix": appendix}}
+
+
+def test_a_model_refitted_after_the_appendix_is_refused_even_with_the_current_plan_hash():
+    """MEDIUM-1: a refit made now records the current plan hash; its model hash is
+    not the bound one, so it is refused - for every pipeline and list of the real
+    appendix."""
+    plan = plan_rq3.load()
+    assert plan_rq3.appendix_complete(plan)
+    for key, entry in plan["rq3"]["precision_appendix"]["values"].items():
+        pipeline, variant = key.split("/")
+        refit = {"plan_sha256": plan["sha256"], "sha256": "e" * 64}
+        assert refit["sha256"] != entry["model_sha256"]
+        assert not rq3.plan_matches(refit, pipeline, variant, plan)
+        # even a refit that happened to reproduce the bound model hash is refused if it
+        # carries the current plan hash: the binding is the exact (model, plan) pair
+        same = {"plan_sha256": plan["sha256"], "sha256": entry["model_sha256"]}
+        assert not rq3.plan_matches(same, pipeline, variant, plan)
+
+
+def test_the_bound_frozen_models_are_accepted_by_their_appendix_hashes():
+    """The real appendix's own bindings: a model with exactly its entry's hash and the
+    recorded fitting plan hash is accepted, for all six pipeline/list entries."""
+    plan = plan_rq3.load()
+    appendix = plan["rq3"]["precision_appendix"]
+    assert len(appendix["values"]) == 6
+    for key, entry in appendix["values"].items():
+        pipeline, variant = key.split("/")
+        model = {
+            "plan_sha256": appendix["models_fitted_under_plan_sha256"],
+            "sha256": entry["model_sha256"],
+        }
+        assert rq3.plan_matches(model, pipeline, variant, plan)
+        other = next(k for k in appendix["values"] if k != key)
+        assert not rq3.plan_matches(model, *other.split("/"), plan)  # bound to its own entry
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda a: a.update(values={}),  # no entry for the model
+        lambda a: a.update(values={"arcface_r50@scrfd/clean": "not a mapping"}),
+        lambda a: a.update(values={"arcface_r50@scrfd/clean": {}}),  # no model_sha256
+        lambda a: a.update(values={"arcface_r50@scrfd/clean": {"model_sha256": "B" * 64}}),
+        lambda a: a.update(values={"arcface_r50@scrfd/clean": {"model_sha256": "b" * 63}}),
+        lambda a: a.update(values={"arcface_r50@scrfd/clean": {"model_sha256": None}}),
+        lambda a: a.pop("models_fitted_under_plan_sha256"),
+        lambda a: a.update(models_fitted_under_plan_sha256="a" * 63),
+        lambda a: a.update(models_fitted_under_plan_sha256=7),
+    ],
+)
+def test_a_missing_or_malformed_appendix_binding_refuses(change):
+    def base(a):
+        a.update(
+            status="complete",
+            models_fitted_under_plan_sha256="a" * 64,
+            values={"arcface_r50@scrfd/clean": {"model_sha256": "b" * 64}},
+        )
+        change(a)
+
+    plan = _completed(base)
+    for model in (
+        {"plan_sha256": "a" * 64, "sha256": "b" * 64},
+        {"plan_sha256": "a" * 63, "sha256": "b" * 63},
+        {"plan_sha256": "A" * 64, "sha256": "B" * 64},
+        {"plan_sha256": None, "sha256": None},
+        {"plan_sha256": plan["sha256"], "sha256": "b" * 64},
+    ):
+        assert not rq3.plan_matches(model, "arcface_r50@scrfd", "clean", plan)
+    # control: the unchanged binding accepts the exact pair (guards the parametrisation)
+    control = _completed(
+        lambda a: a.update(
+            status="complete",
+            models_fitted_under_plan_sha256="a" * 64,
+            values={"arcface_r50@scrfd/clean": {"model_sha256": "b" * 64}},
+        )
+    )
+    assert rq3.plan_matches(
+        {"plan_sha256": "a" * 64, "sha256": "b" * 64}, "arcface_r50@scrfd", "clean", control
+    )
+
+
+@pytest.mark.parametrize(
+    "model_sha, fitted_under",
+    [(None, None), ("b" * 63, "a" * 63), ("", ""), ("B" * 64, "A" * 64)],
+)
+def test_a_malformed_binding_never_accepts_a_model_that_merely_equals_it(model_sha, fitted_under):
+    """Both binding fields malformed and equal to the model's own fields: only the
+    well-formedness check refuses it (equality alone would accept it)."""
+
+    def change(a):
+        a.update(status="complete", values={"arcface_r50@scrfd/clean": {"model_sha256": model_sha}})
+        if fitted_under is None:
+            a.pop("models_fitted_under_plan_sha256", None)
+        else:
+            a["models_fitted_under_plan_sha256"] = fitted_under
+
+    plan = _completed(change)
+    model = {"plan_sha256": fitted_under, "sha256": model_sha}
+    assert not rq3.plan_matches(model, "arcface_r50@scrfd", "clean", plan)
+
+
+def test_a_refit_lab_model_is_refused_by_the_real_appendix(supported_lab):
+    """MEDIUM-1 end to end: the synthetic lab's models were fitted under the current
+    plan hash; without a test binding the real completed appendix refuses them."""
+    root, _, _, _ = supported_lab
+    with pytest.raises(common.StudyError, match="fitted under another RQ3 plan"):
+        rq3.run(root, replicates=10, require_appendix=False, lists=["clean"])
+    with pytest.raises(common.StudyError, match="fitted under another RQ3 plan"):
+        rq3.run(root, replicates=10, lists=["clean"])  # the gated path, appendix complete

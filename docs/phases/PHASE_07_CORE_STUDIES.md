@@ -1,17 +1,18 @@
 # Phase 7 — Core studies (RQ1, RQ2, RQ4) · part 1: code, frozen plan, synthetic evidence
 
-**Status (2026-11-14): code and tests complete on synthetic data only.**
-No P4 list, SFace clean list or study run has been built on the private
-folder: every one of those commands is locked in code until phase 6 is
-complete, and nothing is run on employee data until the owner approves it.
+**Status (2026-11-15): phase 7 complete.** Code and synthetic tests complete;
+validation runs done for the SFace clean list, RQ1, RQ2 and RQ4 after phase 6
+was final. RQ4 results are recorded in §6.4, RQ1 results in §6.5 and RQ2
+results in §6.6. All results are **validation-only research results, not
+deployment evidence**; the test split is sealed until phase 11.
 
 | | |
 |---|---|
 | Questions | RQ1 cross- vs same-quality · RQ2 models, licence, detector, cost · RQ4 template ageing. **RQ7 skipped** (owner) |
 | New in this phase | frozen analysis plan · phase-6 gate · RQ1, RQ2, RQ4 · P4 list builder · SFace-built clean list · `bharatface study …` |
 | Tests | 441 Python tests pass natively (34 new); in Docker 427 pass + 14 skipped (model tests), coverage 95 % |
-| Private data touched | **none**. 0 files in the private folder changed since the plan was written (checked) |
-| Waiting for | the owner's phase-6 review → final exclusion list → the owner's approval of the real runs (§10) |
+| Private data processed | approved processing of validation-split employee data (embeddings, protocol lists, capture times, phase-3 detection records) through the gated `study` commands after phase 6 was final (access log: `study-sface-list`, `study-p4`, `study-rq1/rq2/rq4`, all `split=val`); Claude Code did not open or display employee photos; test split sealed |
+| Open data limitation | D-016: the meaning of the registration-photo timestamp is unknown (acknowledged, unresolved). Confirmation from the attendance-system/data owner is a non-blocking follow-up |
 
 Contents: 1 objective and requirements · 2 work performed · 3 architecture
 and data flow · 4 code walkthrough · 5 files · 6 results and verification ·
@@ -526,6 +527,444 @@ RQ4 bins with drift: registration-only FNMR 3.8 % → 1.7 % → 2.6 % →
 - New outputs go to new places, and raw P4 refuses replacement. No file is
   deleted: `forget` was only extended to the new tables.
 
+### 6.4 RQ4 on the validation split — results
+
+> **Validation-only research result, not deployment evidence.** Pretrained
+> models, validation identities, thresholds set on the same split. The sealed
+> test split (phase 11) is the only independent check.
+
+**Run:** `runs/study-rq4-val-2026-11-15T08-11-48` · frozen plan `10f32228…` ·
+1,000 identity-bootstrap replicates, seed 20261112 · FMR = 0.001 · lists raw,
+clean, clean-sface · pipelines ArcFace R50 + SCRFD (primary) and SFace + SCRFD ·
+P4 lists `39a2a7cb…` (raw), `08ac40c4…` (clean), `6ebeb2e2…` (clean-sface), each
+built from the current P1 list. `report.md` is identical to the text
+regenerated from `metrics.json`. Two earlier start attempts on 2026-11-15
+stopped because P4 had not been built yet (`study p4` must run first); they
+wrote nothing.
+
+#### Verdict
+
+| | raw | clean | clean-sface | Decision (clean + clean-sface) |
+|---|---|---|---|---|
+| H4a — genuine similarity falls with time, after quality | supported | supported | supported | **supported** |
+| H4b — a rolling template recovers most of the loss | not testable | not testable | not testable | **not testable** |
+| **RQ4 overall** | inconclusive | inconclusive | inconclusive | **INCONCLUSIVE** |
+
+Under the frozen rule (A92), H4b is tested only when the loss — the increase in
+miss rate from the first to the last reported time bin — has an interval above
+0. It does not on any list, so H4b is not testable and RQ4 cannot be
+"supported", although H4a is.
+
+#### H4a — slope of genuine similarity per 100 days (within person)
+
+| List | ArcFace, adjusted for quality | SFace, adjusted for quality |
+|---|---|---|
+| raw | −0.0349 (−0.0571 to −0.0171) | −0.0192 (−0.0348 to −0.0059) |
+| clean | −0.0347 (−0.0560 to −0.0192) | −0.0192 (−0.0332 to −0.0057) |
+| clean-sface | −0.0356 (−0.0564 to −0.0198) | −0.0187 (−0.0341 to −0.0059) |
+
+Every interval lies below 0 and beyond the −0.01 "negligible" margin. The
+unadjusted slopes are almost the same (ArcFace clean −0.0352), so photo quality
+(head turn, roll, eye distance, detector score, face size) does not explain the
+decline. In plain terms: a person's punches drift away from their registration
+photo by about 0.035 cosine per 100 days (ArcFace), measured mostly within the
+first 180 days.
+
+#### The loss over time (precondition for H4b)
+
+Registration-only threshold, fixed at its point value. Loss = miss rate in the
+90–180 day bin minus the 0–30 day bin.
+
+| List | ArcFace: 0–30 d | 30–90 d | 90–180 d | Loss (points) | SFace loss (points) |
+|---|---|---|---|---|---|
+| raw | 2.65 % (1.39–4.27) | 3.30 % (1.27–6.43) | 3.96 % (1.32–8.33) | +1.31 (−1.87 to +6.01) | +5.82 (−2.50 to +17.46) |
+| clean | 1.08 % (0.11–2.75) | 0.67 % (0.13–1.53) | 2.76 % (0.47–6.88) | +1.67 (−1.37 to +5.99) | +6.30 (−1.96 to +17.47) |
+| clean-sface | 1.02 % (0.06–2.78) | 0.70 % (0.08–1.50) | 2.49 % (0.00–6.77) | +1.46 (−1.58 to +6.19) | +1.68 (−3.02 to +7.39) |
+
+Every loss interval includes 0: the similarity decline does not yet show up as
+a measurable rise in misses at FMR 0.001 over this time range.
+
+#### People and probes per elapsed-time bin (analysis set)
+
+| List | 0–30 d | 30–90 d | 90–180 d | 180+ d | All |
+|---|---|---|---|---|---|
+| raw | 267 people · 1,890 probes | 140 · 1,393 | 66 · 404 | "<10" · 3 | 340 · 3,690 |
+| clean | 256 · 1,847 | 139 · 1,348 | 62 · 399 | "<10" · 3 | 326 · 3,597 |
+| clean-sface | 241 · 1,761 | 133 · 1,293 | 54 · 362 | "<10" · 1 | 304 · 3,417 |
+
+A person can appear in several bins. The analysis set is slightly smaller than
+the P4 lists (raw: 3,690 of 3,698 probes, 340 of 345 people), because probes
+without an embedding and people without a usable registration embedding drop
+out. The 180+ day count is suppressed by the under-10 rule; from the probe
+counts it is at most 3 people (1 in clean-sface).
+
+#### Secondary finding — rolling template vs registration template
+
+Overall miss rate, each template at its own FMR-0.001 threshold. Difference =
+registration − rolling (positive = the rolling template misses less), paired
+over the same replicates. **Descriptive only**: not a pre-registered hypothesis
+and not corrected for multiple comparisons.
+
+| List | Pipeline | Registration | Rolling | Difference (points) | 95 % interval | Reading |
+|---|---|---|---|---|---|---|
+| raw | ArcFace | 3.04 % | 2.09 % | +0.95 | +0.30 to +1.88 | improvement |
+| raw | SFace | 7.26 % | 4.53 % | +2.74 | +0.72 to +5.35 | improvement |
+| clean | ArcFace | 1.11 % | 0.42 % | +0.69 | +0.13 to +1.56 | improvement |
+| clean | SFace | 5.37 % | 2.92 % | +2.45 | +0.47 to +4.86 | improvement |
+| clean-sface | ArcFace | 1.05 % | 0.38 % | +0.67 | +0.11 to +1.51 | improvement |
+| clean-sface | SFace | 3.10 % | 2.46 % | +0.64 | **−0.56 to +2.73** | **inconclusive** |
+
+- **ArcFace:** the improvement holds on all three lists, including both lists
+  that decide verdicts. On the clean list misses fall from 1.11 % to 0.42 %
+  (about 62 % fewer).
+- **SFace:** improvement on raw and clean, but the clean-sface interval
+  includes 0. Under the cross-list rule (A87), an SFace improvement is **not
+  established**.
+- The rolling template needs a higher threshold for the same FMR (ArcFace,
+  clean: 0.3328 vs 0.3036), because taking the best of several references also
+  raises impostor scores; the comparison above already accounts for that.
+
+#### Limitations specific to these results
+
+1. **Registration timestamp not established.** The registration time is
+   `captured_ms` in `catalog.parquet`, parsed from the registration file name
+   `profile_<epoch_ms>_<employee_id>.jpeg` (`data/records.py`, `PROFILE_NAME`,
+   `parse_filename`). RQ4 uses each person's earliest registration photo time.
+   No project document establishes that this number is the employee's actual
+   registration date (rather than, for example, an upload or replacement time).
+   The only check is a plausible range (2001–2100; 0 bad timestamps in phase
+   2). **385 of 4,083 raw probes (9.4 %) predate their registration photo**,
+   which is evidence against the assumption holding for everyone.
+   The within-person H4a slope is insensitive to a constant per-person
+   timestamp offset, but remains conditional on the probe-selection rule: 9.4%
+   of raw probes precede the filename timestamp and were excluded. Therefore,
+   H4a should be interpreted cautiously until the timestamp's meaning is
+   confirmed. Bin-based results and H4b testability are additionally
+   conditional on the timestamp representing a meaningful reference date.
+2. **Pre-registration punches in the reference pool.** Those probes are
+   excluded from P4 as *evaluation probes* (raw 385, clean 379, clean-sface
+   354, counted in the P4 metadata): they are not in the slope, the bins, the
+   thresholds or the overall miss rates. They **can** enter the rolling
+   template's reference pool ("the K latest punches from strictly earlier
+   days", which does not mention registration time), for the person's own
+   later probes and for other people's impostor templates. The effect on the
+   rolling result is not quantified.
+3. **Optimistic rolling template.** The pool is built from punches whose
+   identity is known from the labels (and, on clean lists, after wrong-person
+   photos were removed). A real system would add only punches it accepted
+   automatically, so false accepts could enter and degrade a template. These
+   results are an optimistic estimate under a known-label evaluation and may
+   overstate what a deployed rolling template would achieve.
+4. **No long-term ageing claim.** The 180+ day bin holds at most 3 people (1
+   in clean-sface) and is not reported. The longest reported range is 90–180
+   days (54–66 people), so the results say nothing about ageing beyond about
+   six months, and do not answer the "8.5 months" in the question.
+5. **Validation only, not deployment evidence.** Pretrained models, one
+   company's validation identities, thresholds set on the same split, and
+   calendar effects (season, lighting) not modelled (§8, item 4).
+
+### 6.5 RQ1 on the validation split — results
+
+> **Validation-only research result, not deployment evidence.** Pretrained
+> models, validation identities, thresholds set on the same split. The sealed
+> test split (phase 11) is the only independent check.
+
+**Run:** `runs/study-rq1-val-2026-11-15T04-49-12` · frozen plan `10f32228…`
+(`studies/v1`) · 1,000 identity-bootstrap replicates, seed 20261112 ·
+FMR = 0.001 · lists raw, clean (exclusions `e9994355…`, final), clean-sface
+(exclusions `8a7c7b0f…`, final) · pipelines ArcFace R50 + SCRFD (primary),
+SFace + SCRFD, YuNet + SFace. P1 / P2 list hashes: raw `41cc5719…` /
+`e76ed5c0…`, clean `8c9f3422…` / `40081c51…`, clean-sface `6f7e1b80…` /
+`150d6e4a…`. `report.md` is identical to the text regenerated from
+`metrics.json`. The access log records the start at 2026-11-14 17:40 UTC and
+the end at 2026-11-15 04:49 UTC; the reason for the long duration is not
+recorded.
+
+#### Verdict
+
+Primary (frozen plan): ArcFace R50 + SCRFD, end to end. Supported if the ratio
+FNMR(P1) / FNMR(P2) has a 95 % interval at or above 2; not supported if it lies
+below 2; inconclusive otherwise.
+
+| | raw | clean | clean-sface | Decision (clean + clean-sface) |
+|---|---|---|---|---|
+| ArcFace, end to end | not supported | inconclusive | inconclusive | **INCONCLUSIVE** |
+
+The deciding lists agree ("the same on every deciding list"), and both say
+inconclusive. Raw is reported but does not decide.
+
+#### Who is compared
+
+Only people with a registration photo (P1) **and** punches on at least two
+different days (a P2 genuine pair): **249** (raw), **244** (clean), **228**
+(clean-sface). P1 and P2 are restricted to the same people and evaluated on
+the same bootstrap replicates; each protocol is read at its own threshold for
+FMR = 0.001.
+
+| List | P1 genuine attempts | P1 impostor comparisons | P2 genuine pairs | P2 impostor comparisons | P2 same-day pairs excluded |
+|---|---|---|---|---|---|
+| raw | 3,946 | 974,666 | 37,837 | 7,744,555 | 1,093 |
+| clean | 3,856 | 933,156 | 36,533 | 7,394,882 | 1,025 |
+| clean-sface | 3,659 | 826,938 | 34,777 | 6,656,558 | 976 |
+
+(ArcFace and SFace + SCRFD; YuNet + SFace has slightly more P1 impostor
+comparisons: 978,608 / 937,008 / 830,593.)
+
+#### Results, end to end (failures to acquire or enrol count as misses)
+
+FNMR at FMR = 0.001 with 95 % intervals. Ratio = P1 / P2; difference = P1 − P2
+in percentage points. No replicate was dropped for an undefined ratio.
+
+| List | Pipeline | P1 (cross-quality) | P2 (same-quality) | Ratio P1/P2 | Difference (points) | Verdict |
+|---|---|---|---|---|---|---|
+| raw | ArcFace + SCRFD | 2.99 % (1.74–4.46) | 3.99 % (2.42–5.77) | 0.75 (0.60–0.92) | −1.00 (−1.75 to −0.25) | not supported |
+| raw | SFace + SCRFD | 7.75 % (5.29–11.46) | 4.36 % (2.74–6.19) | 1.78 (1.26–2.90) | +3.39 (+1.28 to +6.90) | inconclusive |
+| raw | YuNet + SFace | 12.67 % (9.16–16.43) | 5.16 % (3.50–7.04) | 2.45 (1.75–3.72) | +7.51 (+4.19 to +11.28) | inconclusive |
+| clean | ArcFace + SCRFD | 1.19 % (0.40–2.22) | 1.06 % (0.19–2.20) | 1.12 (0.69–3.07) | +0.13 (−0.40 to +0.72) | inconclusive |
+| clean | SFace + SCRFD | 6.04 % (3.52–9.80) | 1.45 % (0.49–2.65) | 4.17 (2.25–11.14) | +4.59 (+2.30 to +7.98) | supported |
+| clean | YuNet + SFace | 11.02 % (7.60–15.08) | 2.39 % (1.26–3.64) | 4.62 (2.84–8.22) | +8.63 (+5.47 to +12.55) | supported |
+| clean-sface | ArcFace + SCRFD | 1.15 % (0.36–2.17) | 1.10 % (0.22–2.26) | 1.04 (0.62–2.47) | +0.05 (−0.54 to +0.64) | inconclusive |
+| clean-sface | SFace + SCRFD | 3.85 % (2.17–6.66) | 1.42 % (0.47–2.67) | 2.72 (1.55–6.98) | +2.44 (+0.98 to +5.00) | inconclusive |
+| clean-sface | YuNet + SFace | 8.75 % (5.91–12.16) | 2.40 % (1.28–3.72) | 3.65 (2.26–6.59) | +6.35 (+3.51 to +9.79) | supported |
+
+#### Results, comparison level (only comparisons that could be made)
+
+| List | Pipeline | P1 | P2 | Ratio P1/P2 | Difference (points) | Verdict |
+|---|---|---|---|---|---|---|
+| raw | ArcFace + SCRFD | 2.89 % (1.65–4.36) | 3.99 % (2.42–5.77) | 0.72 (0.58–0.90) | −1.10 (−1.86 to −0.34) | not supported |
+| raw | SFace + SCRFD | 7.66 % (5.20–11.23) | 4.36 % (2.74–6.19) | 1.76 (1.24–2.87) | +3.30 (+1.19 to +6.82) | inconclusive |
+| raw | YuNet + SFace | 12.67 % (9.16–16.43) | 5.16 % (3.50–7.04) | 2.45 (1.75–3.72) | +7.51 (+4.19 to +11.28) | inconclusive |
+| clean | ArcFace + SCRFD | 1.09 % (0.33–2.06) | 1.06 % (0.19–2.20) | 1.02 (0.65–2.76) | +0.03 (−0.46 to +0.57) | inconclusive |
+| clean | SFace + SCRFD | 5.95 % (3.43–9.59) | 1.45 % (0.49–2.65) | 4.11 (2.22–11.04) | +4.50 (+2.24 to +7.89) | supported |
+| clean | YuNet + SFace | 11.02 % (7.60–15.08) | 2.39 % (1.26–3.64) | 4.62 (2.84–8.22) | +8.63 (+5.47 to +12.55) | supported |
+| clean-sface | ArcFace + SCRFD | 1.04 % (0.26–2.07) | 1.10 % (0.22–2.26) | 0.94 (0.54–2.06) | −0.06 (−0.61 to +0.49) | inconclusive |
+| clean-sface | SFace + SCRFD | 3.75 % (2.00–6.53) | 1.42 % (0.47–2.67) | 2.64 (1.50–6.81) | +2.33 (+0.89 to +4.94) | inconclusive |
+| clean-sface | YuNet + SFace | 8.75 % (5.91–12.16) | 2.40 % (1.28–3.72) | 3.65 (2.26–6.59) | +6.35 (+3.51 to +9.79) | supported |
+
+Every verdict is the same at both levels.
+
+#### Interpretation
+
+- **ArcFace (primary): no measurable cross-quality penalty.**
+  - On the raw lists the hypothesis is **not supported**: the cross-quality
+    miss rate is *lower* than the same-quality one (ratio 0.75, 0.60–0.92;
+    difference −1.00 points, interval below 0).
+  - On both clean lists the ratio is close to 1 (1.12 and 1.04) and the
+    difference is close to 0, with intervals that include 0. But the ratio
+    intervals (0.69–3.07, 0.62–2.47) also reach above 2, so "at least 2×"
+    can be neither confirmed nor ruled out. The frozen verdict is therefore
+    **inconclusive**, not "not supported".
+- **SFace pipelines (secondary, descriptive): registration-vs-punch is harder
+  than punch-vs-punch.**
+  - On every list, for both SFace pipelines, the difference interval lies
+    above 0 and the ratio is above 1.
+  - The "at least 2×" threshold is met (ratio interval ≥ 2) on clean for
+    SFace + SCRFD (4.17, 2.25–11.14) and YuNet + SFace (4.62, 2.84–8.22),
+    and on clean-sface for YuNet + SFace (3.65, 2.26–6.59).
+  - It is not met for SFace + SCRFD on clean-sface (2.72, 1.55–6.98,
+    inconclusive), nor on raw for either pipeline (inconclusive).
+  - The RQ1 verdict follows the plan's primary pipeline (ArcFace) only;
+    these per-pipeline verdicts do not change it.
+- **Cleaning changes both protocols.** For ArcFace, cleaning lowers the
+  same-quality miss rate more (3.99 % → 1.06 %) than the cross-quality one
+  (2.99 % → 1.19 %). This is why the raw "not supported" becomes
+  "inconclusive" on the clean lists. The two cleaners give similar ArcFace
+  results (clean 1.12, clean-sface 1.04).
+
+#### Limitations specific to these results
+
+1. **Subset of people.** Only people with a registration photo and punches on
+   two different days are compared: 249 / 244 / 228 people, not the whole
+   validation split. The results apply to that subset.
+2. **Wide intervals for ArcFace.** With miss rates around 1 %, the clean lists
+   hold only a few dozen misses per protocol (for example, 1.19 % of 3,856 P1
+   attempts is about 46), so the ArcFace ratio intervals are wide
+   (0.69–3.07, 0.62–2.47).
+3. **More than image quality differs between P1 and P2.** P1 compares a punch
+   with the person's registration photo, which is usually older (RQ4: genuine
+   similarity falls about 0.035 per 100 days for ArcFace). P2 compares two
+   punches from any two different days, which may be close in time. The time
+   gap is not controlled in RQ1, so the cross-quality comparison includes an
+   ageing component as well as the registration-vs-punch quality difference.
+4. **Cleaning circularity.** The clean list was built by ArcFace, which can
+   flatter ArcFace on both protocols; the clean-sface list was built by SFace.
+   The two clean lists provide complementary sensitivity checks, and both give
+   an inconclusive verdict for ArcFace. Neither list is independent ground
+   truth (§8, item 2).
+5. **Image quality itself is not measured here.** "Cross-quality" means
+   registration photo versus punch photo, not measured brightness, blur or
+   exposure. Those are not recorded by the pipeline (proposed robustness
+   study, not part of the frozen plan).
+6. **Validation only, not deployment evidence.** Pretrained models, one
+   company's validation identities, thresholds set on the same split; the
+   test split stays sealed until phase 11.
+
+### 6.6 RQ2 on the validation split — results
+
+> **Validation-only research result, not deployment evidence.** Pretrained
+> models, validation identities, thresholds set on the same split. The sealed
+> test split (phase 11) is the only independent check.
+
+**Run:** `runs/study-rq2-val-2026-11-15T07-26-39` · frozen plan `10f32228…`
+(`studies/v1`) · 1,000 identity-bootstrap replicates, seed 20261112 ·
+FMR = 0.001 · level: end to end (failures to acquire or enrol count as
+misses) · lists raw, clean (exclusions `e9994355…`, final), clean-sface
+(exclusions `8a7c7b0f…`, final) · pipelines ArcFace R50 + SCRFD
+(research-only), SFace + SCRFD, YuNet + SFace (permissive). P1 / P2 list
+hashes: raw `41cc5719…` / `e76ed5c0…`, clean `8c9f3422…` / `40081c51…`,
+clean-sface `6f7e1b80…` / `150d6e4a…`. Identities evaluated: 357 (raw), 346
+(clean), 323 (clean-sface). `report.md` is identical to the text regenerated
+from `metrics.json`. The access log records the start at 2026-11-15 07:15 UTC
+and the end at 07:26 UTC.
+
+#### Verdict
+
+Frozen rule: H2a = FNMR_P1(YuNet + SFace) − FNMR_P1(ArcFace R50 + SCRFD);
+H2b = that gap minus the same gap on P2 ("gap of gaps"). Supported if both
+intervals lie above 0; not supported if either lies below 0; inconclusive
+otherwise. A verdict stands only if both clean lists give it.
+
+| | raw | clean | clean-sface | Decision (clean + clean-sface) |
+|---|---|---|---|---|
+| H2a — permissive pair worse on P1 | supported | supported | supported | **supported** |
+| H2b — gap larger on cross-quality (P1) than same-quality (P2) | supported | supported | supported | **supported** |
+| **RQ2 overall** | supported | supported | supported | **SUPPORTED** |
+
+The deciding lists agree ("the same on every deciding list").
+
+| List | H2a: P1 gap (points) | H2b: gap of gaps (points) |
+|---|---|---|
+| raw | +9.11 (+6.43 to +12.22) | +7.93 (+5.25 to +10.99) |
+| clean | +9.34 (+6.55 to +12.82) | +8.02 (+5.32 to +11.43) |
+| clean-sface | +7.22 (+4.84 to +9.87) | +5.93 (+3.53 to +8.53) |
+
+#### Accuracy by pipeline (end to end, FNMR at FMR = 0.001)
+
+| List | Pipeline | P1 (cross-quality) | P2 (same-quality) | P1 EER |
+|---|---|---|---|---|
+| raw | ArcFace R50 + SCRFD | 3.13 % (1.97–4.53) | 3.99 % (2.50–5.88) | 2.03 % |
+| raw | SFace + SCRFD | 7.76 % (5.27–10.66) | 4.36 % (2.80–6.27) | 2.40 % |
+| raw | YuNet + SFace | 12.25 % (9.40–15.70) | 5.16 % (3.54–7.10) | 3.16 % |
+| clean | ArcFace R50 + SCRFD | 1.26 % (0.53–2.21) | 1.06 % (0.22–2.26) | 0.93 % |
+| clean | SFace + SCRFD | 5.82 % (3.63–8.71) | 1.45 % (0.51–2.75) | 1.48 % |
+| clean | YuNet + SFace | 10.59 % (7.70–14.24) | 2.38 % (1.32–3.77) | 2.30 % |
+| clean-sface | ArcFace R50 + SCRFD | 1.22 % (0.44–2.16) | 1.09 % (0.22–2.34) | 0.95 % |
+| clean-sface | SFace + SCRFD | 3.52 % (2.14–5.99) | 1.41 % (0.45–2.72) | 1.08 % |
+| clean-sface | YuNet + SFace | 8.44 % (5.93–11.15) | 2.39 % (1.24–3.72) | 1.87 % |
+
+The raw ArcFace result (3.13 %, 1.97–4.53) is the same as the phase-4
+benchmark on the same lists. RQ2 uses all validation identities on each list,
+so its P1 and P2 rates differ slightly from RQ1's, which uses only people
+qualifying for both protocols (§6.5).
+
+#### The three paired comparisons (difference = a − b, in points)
+
+| List | Comparison | P1 | P2 | Gap of gaps |
+|---|---|---|---|---|
+| raw | Licence cost: ArcFace R50 + SCRFD − SFace + SCRFD | −4.63 (−7.10 to −2.62) | −0.38 (−0.66 to −0.13) | −4.25 (−6.80 to −2.29) |
+| clean | Licence cost | −4.57 (−7.13 to −2.71) | −0.39 (−0.69 to −0.16) | −4.18 (−6.75 to −2.35) |
+| clean-sface | Licence cost | −2.30 (−4.39 to −1.33) | −0.32 (−0.59 to −0.09) | −1.99 (−4.06 to −1.04) |
+| raw | Detector choice: YuNet + SFace − SFace + SCRFD | +4.48 (+2.60 to +6.82) | +0.80 (+0.40 to +1.22) | +3.68 (+1.85 to +6.09) |
+| clean | Detector choice | +4.77 (+2.51 to +7.35) | +0.93 (+0.55 to +1.40) | +3.84 (+1.65 to +6.42) |
+| clean-sface | Detector choice | +4.92 (+2.58 to +7.06) | +0.98 (+0.57 to +1.45) | +3.94 (+1.60 to +6.06) |
+| raw | Full pipelines: ArcFace R50 + SCRFD − YuNet + SFace | −9.11 (−12.22 to −6.43) | −1.18 (−1.73 to −0.67) | −7.93 (−10.99 to −5.25) |
+| clean | Full pipelines | −9.34 (−12.82 to −6.55) | −1.32 (−1.90 to −0.76) | −8.02 (−11.43 to −5.32) |
+| clean-sface | Full pipelines | −7.22 (−9.87 to −4.84) | −1.29 (−1.86 to −0.80) | −5.93 (−8.53 to −3.53) |
+
+Every interval in this table excludes 0.
+
+#### Accuracy versus CPU time
+
+Median milliseconds per image: detector (phase-3 alignment records, for the
+list's photos) plus recogniser (phase-4 embedding run), one thread each.
+Values from the raw list; the clean lists differ by at most 0.04 ms.
+
+| Pipeline | Detector ms | Recogniser ms | Total ms | Registration face found | Punch face found | Pareto-optimal |
+|---|---|---|---|---|---|---|
+| ArcFace R50 + SCRFD | 435.24 | 408.84 | 844.08 | 98.6 % | 100 % | yes |
+| SFace + SCRFD | 435.24 | 18.64 | 453.88 | 98.6 % | 100 % | yes |
+| YuNet + SFace | 18.88 | 22.61 | 41.49 | 99.4 % | 100 % | yes |
+
+All three pipelines are Pareto-optimal on (total ms, P1 FNMR) on every list:
+each faster pipeline is also less accurate, so none dominates another. On the
+clean list, YuNet + SFace takes about 1/20 of ArcFace R50 + SCRFD's time
+(41.48 vs 844.04 ms) and has about 8× its cross-quality miss rate (10.59 % vs
+1.26 %) *(ratios computed from the table values)*. The face-found rates come
+from the phase-3 records; YuNet finds a face in slightly more registration
+photos than SCRFD.
+
+#### Interpretation
+
+- **The hypothesis is supported on every list.** The permissive YuNet + SFace
+  pipeline misses measurably more genuine registration-vs-punch attempts than
+  ArcFace R50 + SCRFD (H2a: +7.22 to +9.34 points), and the gap is larger on
+  cross-quality than on same-quality matching (H2b: +5.93 to +8.02 points).
+- **Both parts of the permissive pipeline contribute.**
+  - Changing the recogniser on the same SCRFD crops (ArcFace → SFace) costs
+    2.30–4.63 points on P1 and 0.32–0.39 points on P2.
+  - Changing the detector for the same SFace model (SCRFD → YuNet crops) costs
+    another 4.48–4.92 points on P1 and 0.80–0.98 points on P2.
+  - For both changes, the gap-of-gaps confidence intervals exclude 0 (licence
+    cost −1.99 to −4.25 points; detector choice +3.68 to +3.94 points),
+    indicating that each change affects cross-quality matching more than
+    same-quality matching.
+- **The cleaning model matters for the size, not the direction.** The
+  recogniser gap is smaller on the SFace-built list (−2.30) than on the
+  ArcFace-built list (−4.57), as the circularity caveat predicts, but it
+  remains below 0 on both.
+- **Accuracy per CPU millisecond.** No single best pipeline: a choice trades
+  roughly an order of magnitude in CPU time against a several-fold change in
+  cross-quality miss rate.
+
+#### Licence implications (stated carefully)
+
+From the project's licence register (`04_DECISIONS.md`) and status file:
+
+- **ArcFace R50 (`buffalo_l`)** is an InsightFace pretrained model: "non-commercial
+  research purposes only"; commercial use needs a licence from InsightFace.
+- **SCRFD** (detector, also from `buffalo_l`) is recorded as licensed for
+  non-commercial research only.
+- **SFace** (OpenCV Zoo) is recorded as Apache 2.0, and **YuNet** (OpenCV Zoo)
+  as MIT.
+
+Consequences for reading RQ2:
+
+- Only **YuNet + SFace** consists entirely of components recorded as
+  permissive.
+- **SFace + SCRFD is not a permissive pipeline**, because its detector is
+  research-only. The "licence cost" comparison isolates the effect of the
+  recogniser's licence class on the same crops; it does not describe a
+  deployable permissive pipeline.
+- RQ2 therefore estimates, on this validation data, the accuracy given up by
+  using only permissively licensed components (the full-pipelines comparison).
+- These are summaries of the project's licence register, not legal advice.
+  Any production or commercial use would need its own licence review.
+
+#### Limitations specific to these results
+
+1. **Cost figures are recorded medians, not a latency benchmark.**
+   - Detector times come from the phase-3 alignment run (three workers, one
+     thread each); recogniser times come from the phase-4 embedding run (one
+     thread).
+   - They exclude alignment, file reading and other overhead, and carry no
+     confidence interval.
+   - Phase 11 measures latency properly.
+2. **Three pipelines only.** EdgeFace was deferred by the owner, and no other
+   permissive detector or recogniser was tested. "Best accuracy per CPU
+   millisecond" refers to these three.
+3. **Cleaning circularity.**
+   - The clean list was built by ArcFace, which can flatter ArcFace; the
+     clean-sface list was built by SFace, which can flatter SFace.
+   - The two clean lists provide complementary sensitivity checks, and both
+     support the hypothesis.
+   - Neither list is independent ground truth (§8, item 2).
+4. **End to end only.** RQ2 reports the plan's end-to-end level, so detector
+   failures count as misses. A comparison-level breakdown that excludes
+   acquisition and enrolment failures is not part of this run.
+5. **Validation only, not deployment evidence.** Pretrained models, one
+   company's validation identities, thresholds set on the same split; the
+   test split stays sealed until phase 11.
+
 ---
 
 ## 7. Defects found and fixed
@@ -555,8 +994,8 @@ RQ4 bins with drift: registration-only FNMR 3.8 % → 1.7 % → 2.6 % →
 4. **RQ4 and calendar time.** Identity fixed effects remove person effects,
    but elapsed time can still be confounded with season or lighting if many
    people registered at the same time. This is stated and not modelled. The
-   registration timestamp is assumed to be the registration date (checked by
-   the P4 count, §9).
+   registration timestamp is an unverified assumption: 9.4 % of raw
+   probes predate their registration photo (§6.4, limitations 1–2).
 5. **Bin miss rates use a fixed threshold**, so their intervals do not
    include threshold uncertainty (the overall FNMRs do).
 6. **Cost figures are medians from earlier runs**: phase 3 ran three workers
@@ -575,7 +1014,7 @@ RQ4 bins with drift: registration-only FNMR 3.8 % → 1.7 % → 2.6 % →
 |---|---|---|
 | 1 | **Finish the phase-6 review** (6 of 50 items decided so far), then let me run `review status` and `noise freeze` | everything below (the gate) |
 | 2 | **Approve the phase-7 real runs** on the validation split (§10) | T5 (real P4) and T10 |
-| 3 | After the real `study p4`: if many probes predate their registration photo, decide whether "registration timestamp = registration date" holds (a plan change would be recorded as a decision) | RQ4 interpretation |
+| 3 | **Recorded as D-016** (acknowledged, unresolved): the meaning of the registration-photo timestamp is unknown. Evidence: 385 of 4,083 raw probes (9.4 %) predate it; no project document defines it. Confirmation from the attendance-system/data owner is a non-blocking follow-up | RQ4 interpretation (§6.4) |
 | 4 | D-013 (26 people without a detectable registration face), still open from phase 3; they count as failures to enrol in RQ1/RQ2 end to end | RQ1/RQ2 wording |
 
 ---
@@ -659,12 +1098,18 @@ git show --stat HEAD
 
 ## 12. Status and next phase
 
+- **Phase 7 complete (2026-11-15).**
 - **Done (synthetic):** T1 plan · T2 core · T3 RQ1 · T4 RQ2 · T6 RQ4
   analysis and P4 builder · T8 CLI · T9 tests · the SFace sensitivity list.
-- **Waiting:**
-  - your phase-6 review → final exclusion list;
-  - your approval → T5 (real P4 lists) and T10 (real runs on val: SFace
-    list, RQ1, RQ2, RQ4);
-  - then this document's results section, and phase 7 marked done.
+- **Done (validation, 2026-11-14/15):** SFace clean list · P4 lists (T5) ·
+  RQ1, RQ2 and RQ4 runs · RQ4 results recorded (§6.4: overall
+  **inconclusive**; H4a supported; H4b not testable) · RQ1 results recorded
+  (§6.5: overall **inconclusive**; ArcFace not supported on raw, inconclusive
+  on both clean lists) · RQ2 results recorded (§6.6: overall **supported**;
+  H2a and H2b supported on every list).
+- **Open data limitation (non-blocking):** D-016: the meaning of the
+  registration-photo timestamp is unknown. Confirmation from the
+  attendance-system/data owner is a follow-up, not a prerequisite for phase 7
+  completion; it is not externally verified.
 - **Next after phase 7:** phase 8 (RQ3, quality study), which also depends
   only on phase 6, and phase 9 (learned components), which needs 7 and 8.

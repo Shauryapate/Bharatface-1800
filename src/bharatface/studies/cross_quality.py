@@ -144,7 +144,7 @@ def run(
     primary, level = cfg["primary_pipeline"], cfg["primary_level"]
     by_list = {v: results[v]["pipelines"][primary][level]["verdict"] for v in results}
     metrics = {
-        **common.run_header(plan, "rq1", split, lists),
+        **common.run_header(plan, "rq1", split, lists, replicates=replicates, seed=seed),
         "question": cfg["question"],
         "hypothesis": cfg["hypothesis"],
         "inputs": hashes,

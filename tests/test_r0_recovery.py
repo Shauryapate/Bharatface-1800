@@ -82,19 +82,30 @@ def _step_world(
     ps: str = "exit 0",
     extra_stubs: dict | None = None,
     bound: tuple[int, int] = (5, 20),
+    image: str = 'echo "$5"',
 ) -> tuple[Path, dict, Path]:
     """A synthetic rehearsal world, and an environment whose ``docker`` is a stub:
-    ``run`` and ``ps`` are the shell bodies of its two subcommands. ``docker ps``
-    records its arguments in ``ps-args``; ``timeout`` records its bound in
-    ``timeout-args`` and runs the real ``timeout`` with ``bound`` (kill, term)."""
+    ``run``, ``ps`` and ``image`` are the shell bodies of its subcommands (``image``
+    answers ``image inspect --format {{.Id}} <id>``; by default with that id). The
+    global ``--context X`` is recorded in ``docker-context`` and stripped first.
+    ``docker run`` and ``docker ps`` are recorded in ``docker-called`` (an image
+    inspection in ``image-called``), their arguments in ``run-args`` / ``ps-args``;
+    ``timeout`` records its bound in ``timeout-args`` and runs the real ``timeout``
+    with ``bound`` (kill, term)."""
     stubs = tmp_path / "bin"
     stubs.mkdir()
     called = tmp_path / "docker-called"
     ps_args, timeout_args = tmp_path / "ps-args", tmp_path / "timeout-args"
     (stubs / "docker").write_text(
-        f'#!/bin/sh\necho "$1" >> \'{called}\'\ncase "$1" in\n'
-        f"  run)\n{run}\n  ;;\n"
+        "#!/bin/sh\n"
+        f'if [ "$1" = --context ]; then echo "$2" >> \'{tmp_path / "docker-context"}\'; shift 2;'
+        f" else echo none >> '{tmp_path / 'docker-context'}'; fi\n"
+        f"if [ \"$1\" = image ]; then printf '%s\\n' \"$*\" >> '{tmp_path / 'image-called'}';"
+        f" else echo \"$1\" >> '{called}'; fi\n"
+        'case "$1" in\n'
+        f"  run)\nprintf '%s\\n' \"$*\" >> '{tmp_path / 'run-args'}'\n{run}\n  ;;\n"
         f"  ps)\nprintf '%s\\n' \"$*\" >> '{ps_args}'\n{ps}\n  ;;\n"
+        f"  image)\n{image}\n  ;;\n"
         "  *) exit 97 ;;\nesac\n"
     )
     (stubs / "timeout").write_text(
@@ -347,7 +358,85 @@ def test_the_container_check_asks_docker_exactly_and_bounded(tmp_path):
     assert (tmp_path / "ps-args").read_text().splitlines() == [
         "ps --all --filter name=^/?bf-rehearsal-R0a$ --format {{.State}}"
     ]
-    assert (tmp_path / "timeout-args").read_text().splitlines() == ["-k 5 20"]
+    assert (tmp_path / "timeout-args").read_text().splitlines() == ["-k 5 20"] * 2  # image, ps
+
+
+@needs_venv
+def test_every_docker_call_names_the_rootless_context_and_never_pulls(tmp_path):
+    """A119: inspection, run and the container check all name the context
+    themselves; the run never pulls; the rehearsal says it is not approved."""
+    w, env, called = _step_world(tmp_path, "exit 99")
+    r = _step(env)
+    contexts = (tmp_path / "docker-context").read_text().splitlines()
+    assert contexts == ["rootless"] * 3  # image inspect, run, ps
+    image = env["R0_IMAGE_ID"]
+    assert (tmp_path / "image-called").read_text().splitlines() == [
+        f"image inspect --format {{{{.Id}}}} {image}"
+    ]
+    run_args = (tmp_path / "run-args").read_text().split()
+    assert run_args[:3] == ["run", "--pull", "never"] and image in run_args
+    assert "PYTHONPYCACHEPREFIX=/tmp/pycache" in run_args
+    assert "NOT owner-approved" in r.stderr
+
+
+@needs_venv
+def test_a_stray_file_beside_the_package_never_reaches_the_r0_container(tmp_path):
+    """F-1: R0's only code mount is src/bharatface at /src/bharatface, so a stray
+    src/json.py next to the package cannot be imported in the container."""
+    from test_r0_provenance import container_imports
+
+    w, env, called = _step_world(tmp_path, "exit 99")
+    _step(env)
+    run_args = (tmp_path / "run-args").read_text().split()
+    specs = [run_args[i + 1] for i, a in enumerate(run_args) if a == "--mount"]
+    code = [s for s in specs if ",dst=/src" in s]
+    assert code == [f"type=bind,src={ROOT}/src/bharatface,dst=/src/bharatface,readonly"]
+    seen = container_imports(specs, ROOT, tmp_path / "view")
+    assert seen.returncode == 0, seen.stderr
+    json_file, package = seen.stdout.split()
+    assert "view" not in json_file and package.startswith(str(tmp_path / "view"))
+
+
+@needs_venv
+@pytest.mark.parametrize(
+    "image",
+    ["exit 1", 'echo "sha256:$(printf 1%.0s $(seq 64))"', 'echo "$5"; echo "$5"', "echo garbage"],
+    ids=["inspect-fails", "another-image", "two-lines", "malformed"],
+)
+def test_a_rehearsal_image_that_does_not_inspect_cleanly_starts_nothing(tmp_path, image):
+    w, env, called = _step_world(tmp_path, "exit 0", image=image)
+    r = _step(env)
+    assert r.returncode == 1 and "nothing was started (A119)" in r.stderr, r.stderr
+    assert not called.exists()  # no docker run, no container check
+    assert not list((w / "pending").iterdir())  # no attempt was created
+
+
+@needs_venv
+def test_a_gate_refusal_keeps_the_append_instruction_and_the_store(tmp_path):
+    """F8: the container ends normally but the gate refuses (the stub wrote no
+    store). The append instruction is still printed, the step stops for the
+    owner, the store is left exactly as it is, and the attempt appends and verifies."""
+    w, env, called = _step_world(tmp_path, CONTAINER_LINES.format(py=PY) + "exit 0")
+    store = w / "private" / "embeddings" / "sface__scrfd__train"
+    before = sorted(store.iterdir())
+    r = _step(env)
+    assert r.returncode == 1, r.stderr
+    assert "the gate refused R0a" in r.stderr and "store is NOT accepted" in r.stderr
+    assert "never delete, overwrite or reuse the refused store" in r.stderr
+    assert "next: " in r.stdout and "r0_append.py" in r.stdout and "--verify" in r.stdout
+    assert "REHEARSAL: this was not an approved R0 run" in r.stderr
+    a = _only_attempt(w)
+    assert _actions(a) == ["mounts", "start", "end"]  # no aborted line: Docker succeeded
+    assert (a / "gate.json").read_text() == ""  # the refusal itself went to stderr
+    assert sorted(store.iterdir()) == before  # nothing deleted or overwritten
+    assert called.read_text() == "run\n"  # no container check, no second run
+    _appends_and_verifies(w, a)
+    # a refused store that holds files is never reused: the next attempt refuses
+    (store / "vectors.npy").write_bytes(b"refused output")
+    r = _step(env)
+    assert r.returncode == 1 and "not empty" in r.stderr and "never reused" in r.stderr
+    assert (store / "vectors.npy").read_bytes() == b"refused output"
+    assert called.read_text() == "run\n"  # no second container
 
 
 @needs_venv
@@ -417,6 +506,8 @@ def test_a_container_outliving_the_client_keeps_dockers_exit_status(tmp_path):
         (w / "config.sha256").read_text().strip(),
         w / "models",
         ROOT / "src",
+        w / "approved-code.sha256",
+        (w / "manifest.sha256").read_text().strip(),
     )
     assert gate.returncode == 1 and "STOP" in gate.stderr  # the stub wrote no store: refused
     nonce = subprocess.run(

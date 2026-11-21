@@ -1,5 +1,7 @@
 # 07 — Status
 
+**2026-11-18:** phase 9.0 (RQ6) frozen; phase 9.1 code built and tested on synthetic data only. Rows below dated before that are kept as written.
+
 Updated 2026-11-14 (phases 1–4 complete; phase 6 built and run, **waiting for the owner's review**; phase 7 code built and tested on **synthetic data only**, real runs waiting).
 
 ## Done
@@ -50,7 +52,7 @@ Updated 2026-11-14 (phases 1–4 complete; phase 6 built and run, **waiting for 
 | **Benchmark on val**: ArcFace/SCRFD P1 end-to-end FNMR 3.13 % at FMR 0.001 (1.97–4.53), EER 2.03 %, rank-1 97.2 % — matches phase 0's independent measurement; SFace costs 4.6 points at FMR 0.001 on P1; YuNet crops hurt SFace by 4.5 points | `PHASE_04_EMBEDDINGS_BENCHMARK.md` §6.5–6.9 |
 | 6 defects fixed (incl. YuNet pipeline dropping YuNet-only faces; bootstrap 4.8× faster); 358 Python (67 new) + 26 frontend tests pass, 94 % coverage | `PHASE_04_EMBEDDINGS_BENCHMARK.md` §6.1, §7 |
 | **Phase 4 complete** | `docs/phases/PHASE_04_EMBEDDINGS_BENCHMARK.md` |
-| Owner decisions 2026-11-12: aggregates may stay in the private repo (checklist amended, A83); review shows pseudonym prefix + crops only (A82) | `PHASE_06_NOISE_AUDIT_REVIEW.md` §1 |
+| Owner decisions 2026-11-12: aggregates may stay in the private repo (checklist amended, A83); review shows blinded person labels (Person / Person A / Person B) + crops only (A82; prefix removed by A107) | `PHASE_06_NOISE_AUDIT_REVIEW.md` §1 |
 | Noise audit, QA recall, blinded review queue, exclusion list with owner overrides, raw/clean protocol lists, secure local review app (scrypt login, HttpOnly cookie, CSRF header, throttle; API read-only, internal network, no port), synthetic sandbox | `PHASE_06_NOISE_AUDIT_REVIEW.md` §4 |
 | Audit on train + val: 231 of 1,246 judged identities flagged; 2.7 % of punches outside their main cluster; QA identity-problem recall 12/16 (50–90 %) vs 17 % base rate | `PHASE_06_NOISE_AUDIT_REVIEW.md` §6.2–6.3 |
 | Provisional clean lists: ArcFace P1 end-to-end FNMR 3.13 % → 0.33 % (upper bound: same model built the list); independent SFace 7.76 % → 4.21 % | `PHASE_06_NOISE_AUDIT_REVIEW.md` §6.6 |
@@ -58,6 +60,8 @@ Updated 2026-11-14 (phases 1–4 complete; phase 6 built and run, **waiting for 
 | Owner decisions 2026-11-14: phase 7 = RQ1, RQ2, RQ4 (RQ7 skipped); SFace clean-list sensitivity added; synthetic data only until phase 6 is approved | `PHASE_07_CORE_STUDIES.md` §1 |
 | Phase 7 code: frozen analysis plan (hash in code), phase-6 gate, RQ1, RQ2, P4 builder, RQ4 (fixed-effects slope, bins, rolling template), SFace-built clean list, CLI `study …` | `PHASE_07_CORE_STUDIES.md` §4 |
 | Synthetic evidence: every study finds planted effects and rejects absent ones; 441 Python (34 new) tests pass natively, 427 + 14 skipped in Docker, 95 % coverage; privacy guard 0 findings (denylist active); **no file in the private folder changed** | `PHASE_07_CORE_STUDIES.md` §6 |
+| Phase 9.0 (RQ6) plan frozen 2026-11-18 (A108): SFace + SCRFD primary, ArcFace secondary and phase-10 reference; amended and re-frozen 2026-11-19 at `b42dc7c6…` (A110, embeddings input only) | `PHASE_09_RQ6.md`, `plan_rq6.yaml` |
+| Phase 9.1 (RQ6) code built and tested on **synthetic data only**: `fusion/` package, calibration metrics, `fusion embed` (R0), `fusion fit` (R1), `study rq6`; training-only inputs and store checks added 2026-11-19 (A110); no real-data step run (R0–R3 each need owner approval) | `PHASE_09_RQ6.md` §13, §14 |
 
 ## In progress
 

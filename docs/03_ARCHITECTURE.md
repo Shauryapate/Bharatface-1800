@@ -17,7 +17,7 @@ BharatFace-1800/            public: code, docs, configs, public-data results
 │   ├── data/               adapters, catalogue, pseudonymise, splits
 │   ├── vision/             detect, align, embed, model registry
 │   ├── protocols/          pair-list generation P1–P5
-│   ├── metrics/            verification, identification, quality, calibration, bootstrap
+│   ├── metrics/            verification, identification, quality, bootstrap; calibration (Cllr, PAV) planned for phase 9.1, not yet implemented
 │   ├── privacy/            export gate, forget, audit log
 │   ├── store/              parquet + DuckDB + memory-mapped arrays
 │   └── cli.py

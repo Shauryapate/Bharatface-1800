@@ -223,7 +223,7 @@ def run(
             progress(f"rq2 {variant}: done")
     by_list = {v: r["hypothesis"]["verdict"] for v, r in results.items()}
     metrics = {
-        **common.run_header(plan, "rq2", split, lists),
+        **common.run_header(plan, "rq2", split, lists, replicates=replicates, seed=seed),
         "question": cfg["question"],
         "hypothesis": cfg["hypothesis"],
         "inputs": hashes,

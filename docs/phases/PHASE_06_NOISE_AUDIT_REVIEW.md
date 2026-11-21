@@ -38,7 +38,7 @@ Owner decisions taken at the start of this phase (2026-11-12):
 | Question | Answer |
 |---|---|
 | Committed documents and aggregate numbers (the pre-push checklist forbade them, phases 1–4 contain them) | **Keep aggregates**, because the repository is private; checklist amended (A83) |
-| What the review screen shows | **Pseudonym prefix + aligned crops**; no employee id, no original photo (A82) |
+| What the review screen shows | **Pseudonym prefix + aligned crops**; no employee id, no original photo (A82). The prefix was later removed (A107, 2026-11-18): crops and Person A / B labels only |
 
 ---
 
@@ -235,12 +235,12 @@ All routes depend on `require_session`.
 | Route | Returns |
 |---|---|
 | `GET /api/v1/review/queue` | item numbers, kind, photo count, decided or not |
-| `GET /api/v1/review/items/{n}` | the question, allowed verdicts, sides with an 8-character pseudonym prefix and photo URLs **by position**, the latest decision |
+| `GET /api/v1/review/items/{n}` | the question, allowed verdicts, sides (a label and photo URLs **by position**; no pseudonym prefix since A107), the latest decision |
 | `GET /api/v1/review/items/{n}/photos/{k}` | the 112×112 crop as PNG bytes (checked to be a PNG) |
 | `POST /api/v1/review/items/{n}/decision` | records a verdict (+ marks); needs the CSRF header |
 
 **Blinded by construction**: the API never sends the stratum, the audit's
-doubts, image ids, full pids, employee ids or paths. A test fetches the whole
+doubts, image ids, any part of a pid, employee ids or paths. A test fetches the whole
 queue and every item and checks that none of those words or values appear.
 
 ### 4.7 Frontend: `pages/review.js`, `pages/review-model.js`

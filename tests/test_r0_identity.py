@@ -517,7 +517,12 @@ def test_the_step_script_records_a_mount_failure_without_docker(tmp_path):
     stubs = tmp_path / "bin"
     stubs.mkdir()
     called = tmp_path / "docker-called"
-    (stubs / "docker").write_text(f"#!/bin/sh\necho called > '{called}'\nexit 99\n")
+    # A119: a rehearsal inspects its image first; any other call (run, ps) is recorded
+    (stubs / "docker").write_text(
+        '#!/bin/sh\nif [ "$1" = --context ]; then shift 2; fi\n'
+        'if [ "$1" = image ]; then echo "$5"; exit 0; fi\n'
+        f"echo called > '{called}'\nexit 99\n"
+    )
     (stubs / "pgrep").write_text("#!/bin/sh\nexit 1\n")  # quiet_check: nothing else running
     for f in stubs.iterdir():
         f.chmod(0o700)

@@ -19,6 +19,8 @@ from argparse import Namespace
 from pathlib import Path
 from typing import Any
 
+import pyarrow.parquet as pq
+
 from .config import Settings
 from .data import (
     adapters,
@@ -336,21 +338,38 @@ def cmd_qa_labels(settings: Settings, _args: Namespace) -> int:
 # --------------------------------------------------------------------------- privacy
 
 
+def _known_ids(private_root: Path) -> export.KnownIds | None:
+    """The catalogue's pid and image id columns, read only, for the export gate."""
+    path = private_root / catalog.CATALOG_FILE
+    if not path.is_file():
+        return None
+    table = pq.read_table(path, columns=["pid", "image_id"])
+    return export.KnownIds(
+        [*table.column("pid").to_pylist(), *table.column("image_id").to_pylist()]
+    )
+
+
 def cmd_export(settings: Settings, args: Namespace) -> int:
     private_root = _private_root(settings)
     source = Path(args.source).expanduser().resolve()
     destination = Path(args.destination).expanduser().resolve()
     if not source.is_dir():
         return _fail("export source is not a directory")
-    result = export.export(source, destination)
+    known = _known_ids(private_root)
+    check = "applied" if known is not None else "skipped: no catalogue"
+    result = export.export(source, destination, known)
     access_log.record(
         private_root,
         "export",
-        details={"allowed": len(result.allowed), "refused": len(result.refused)},
+        details={
+            "allowed": len(result.allowed),
+            "refused": len(result.refused),
+            "known_id_check": check,
+        },
     )
     # File names are printed because they are the caller's own export folder,
     # and the gate has already refused any name containing an identifier.
-    _emit(result.as_dict())
+    _emit({**result.as_dict(), "known_id_check": check})
     return 0 if result.ok else 1
 
 

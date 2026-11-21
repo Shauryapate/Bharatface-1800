@@ -1,0 +1,319 @@
+# Phase 8 analysis plan: RQ3, the image-quality study. Separate from the frozen
+# phase-7 plan (plan.yaml), which is not changed.
+#
+# Frozen on 2026-11-15, before any RQ3 number was computed on real data: no
+# real feature, label, failure count, model or validation result existed when
+# this file was written. The code reads every RQ3 parameter from here and
+# refuses to run if this file's SHA-256 differs from PLAN_SHA256 in
+# studies/plan_rq3.py; every run and every fitted model records the hash.
+#
+# One part is deliberately pending: the train-only precision appendix at the
+# end. It can be filled only from training-split counts, after the owner has
+# separately approved the training-only operations, and before validation is
+# touched. Filling it changes this file's hash; that is recorded as a decision.
+# 'study rq3' refuses to run while the appendix is pending.
+
+version: rq3/v1
+split: val            # the only split RQ3 is evaluated on
+train_split: train    # the only split models and training thresholds come from
+test_split: sealed    # never read, never scored (opened once, in phase 11)
+bootstrap:
+  replicates: 1000
+  seed: 20261112
+  level: 0.95
+  unit: identity      # people resampled with replacement, all their probes kept
+operating_point_fmr: 0.001
+
+rq3:
+  question: Can an image-quality score predict which genuine comparisons will fail?
+  hypothesis: >-
+    A learned quality score beats blur and detector confidence at removing
+    genuine comparison failures.
+
+  # ------------------------------------------------------------ population, labels
+  protocol: P1        # registration (reference) vs punch (probe), cross-quality
+  # Each acquired probe of an enrolled person has exactly one genuine
+  # comparison: against that person's template, the maximum similarity over
+  # their registration photos (protocols/v1, A64). One probe = one label.
+  population: comparison_level
+  label: failure if genuine template score < threshold (accept when score >= threshold)
+  # Not in the quality population, counted and reported separately:
+  #   failure to acquire: the probe has no embedding for the pipeline;
+  #   failure to enrol: the person has no usable registration embedding.
+  separately_counted: [failure_to_acquire, failure_to_enrol]
+
+  # ------------------------------------------------------------ thresholds
+  thresholds:
+    source: impostor_scores_only
+    # The most permissive rule with FMR <= 0.001 among impostor scores; ties
+    # are never split: with N impostor comparisons and k = floor(0.001 N),
+    # accept iff score > s_(k+1), the (k+1)-th largest impostor score. This
+    # gives the same accept/reject decision for every genuine score as the
+    # phase-4/7 curve convention (Curve.at_fmr), but reads impostors only.
+    rule: accept iff score > (k+1)-th largest impostor score, k = floor(fmr * N)
+    estimable: fmr * impostor comparisons >= 10
+    training_labels: the complete training list's impostors
+    validation_labels: the validation list's own impostors (phase-7 convention)
+    sensitivity: validation labels at the training threshold (descriptive, no verdict)
+    bootstrap: fixed at the point value (threshold uncertainty is not in the intervals)
+    cross_validation: >-
+      fold k's held-out labels use a threshold from impostor comparisons in
+      which both the probe's and the template's person are in the other four
+      folds; no held-out person's genuine or impostor score is used for it
+
+  # ------------------------------------------------------------ pipelines
+  pipelines:
+    primary: arcface_r50@scrfd
+    secondary: sface@scrfd   # separate labels, models and verdict
+  # Both use SCRFD crops and SCRFD geometry, so one feature table serves both.
+  # sface@yunet is not studied: YuNet crops differ in geometry and would need a
+  # second feature pipeline. Transfer of one pipeline's model to the other's
+  # labels is exploratory only.
+  excluded_pipelines: [sface@yunet]
+  transfer: exploratory
+
+  # ------------------------------------------------------------ lists
+  lists:
+    report: [raw, clean, clean-sface]
+    decide: [clean, clean-sface]   # a verdict stands only if both give it
+    # raw is descriptive: wrong-person photos create failures quality cannot explain
+    training: matched  # model for list X is trained on the training split's list X
+    require_final_exclusions: true
+
+  # ------------------------------------------------------------ features
+  features:
+    version: quality-features/v1
+    image: SCRFD-aligned 112x112 crop, converted to 8-bit luminance (OpenCV BGR->gray)
+    pixel:
+      lum_p05: 5th percentile of luminance / 255
+      lum_p50: median luminance / 255
+      lum_p95: 95th percentile of luminance / 255
+      clip_dark: share of pixels with luminance <= 10
+      clip_bright: share of pixels with luminance >= 245
+      contrast: standard deviation of luminance / 255 (RMS contrast)
+      lr_asymmetry: "|mean luminance of left half - right half| / 255 (centre column dropped if odd)"
+      noise_sigma: >-
+        Immerkaer noise estimate (sqrt(pi/2) / 6 x mean |I * N|, N = [[1,-2,1],[-2,4,-2],[1,-2,1]])
+        over the homogeneous half of the interior pixels (Sobel magnitude at or below its median), / 255
+    geometry:  # from the phase-3 detection records (detections.parquet), SCRFD face
+      log_iod: natural log of the SCRFD inter-ocular distance in pixels (eye distance)
+      log_face_frac: natural log of SCRFD box area / image area (face size)
+      abs_yaw: "|yaw_proxy| (nose offset along the eye line / eye distance)"
+      abs_roll: "|roll_deg| (eye-line angle, degrees)"
+      align_residual: mean landmark-to-template distance after alignment, crop pixels
+      second_area_ratio: >-
+        area of the largest other SCRFD face / area of the chosen face;
+        0 when SCRFD found exactly one face (a defined value, not an imputation)
+      det_disagree_nme: >-
+        min(1, mean over the 5 landmarks of ||l_SCRFD - l_YuNet|| / SCRFD eye distance);
+        undefined (probe excluded and counted) when YuNet found no face or was not run
+      hour_sin: sin(2 pi h / 24), h = capture hour of day in IST, fractional
+      hour_cos: cos(2 pi h / 24)
+    blur:      # comparator family, excluded from M-primary
+      blur_log_lap_var: log(1 + variance of the 4-neighbour Laplacian of the crop)
+      blur_log_grad_energy: log(1 + mean squared Sobel gradient magnitude)
+      blur_hf_share: share of spectral energy (DC removed) at radius > 0.25 cycles/pixel
+    confidence:  # comparator family, excluded from M-primary
+      det_scrfd_score: SCRFD confidence of the chosen face
+      det_yunet_score: YuNet confidence of its chosen face (0 when YuNet found none)
+      det_second_score: SCRFD confidence of the largest other face (0 when none)
+    never_used: [face embeddings, similarity scores, comparison outcomes, identity, photo role]
+    missing: excluded and counted by reason; never imputed with zero or an average
+
+  models:
+    M-primary: [pixel, geometry]
+    M-full: [pixel, geometry, blur, confidence]   # descriptive ablation
+    M-pair: [blur, confidence]                    # descriptive ablation
+    # per pipeline and list: one file holding all three, frozen with a hash
+    type: L2-regularised logistic regression on y (failure = 1), NumPy, Newton's method
+    standardise: mean and standard deviation of the fitting rows only (a constant feature gets sd 1)
+    class_weights: balanced  # each class carries half the loss weight
+    penalty: lambda / 2 x ||beta||^2 added to the weighted mean log-loss; intercept unpenalised
+    lambda_grid: [0.0001, 0.001, 0.01, 0.1, 1.0, 10.0]
+    optimiser:
+      start: zeros
+      max_iterations: 100
+      gradient_tolerance: 1.0e-8
+      step: Newton with step halving until the objective falls
+      on_failure: refuse (no model is frozen)
+    quality_score: q = -(intercept + x . beta), higher = better quality
+    cross_validation:
+      folds: 5
+      assignment: sha256("rq3-folds/v1:" + pid) mod 5   # a person is in exactly one fold
+      objective: mean over folds of held-out nAUC (lower is better)
+      minimum_folds: 3   # folds with a defined held-out nAUC; otherwise refuse
+      tie: the larger lambda
+    final_fit: all training people, selected lambda, training-only standardisation
+
+  baselines:
+    blur: blur_log_lap_var, higher = better   # fixed rule, never fitted
+    detector_confidence: det_scrfd_score, higher = better
+
+  # ------------------------------------------------------------ metric
+  metric:
+    name: error-versus-discard curve
+    order: ascending quality, lowest discarded first
+    discard_max: 0.20
+    grid_step: 0.001     # 201 points, 0 to 0.20
+    report_step: 0.01
+    ties: >-
+      equal scores form one block; whole blocks are discarded from the lowest up
+      and the boundary block loses the same fraction of every member's weight
+      (the average over all orders of the tied probes)
+    curve: FNMR(a) = remaining failure weight / remaining weight, after discarding a share a of the weight
+    area: trapezoid rule over the grid
+    nauc: (area / 0.20) / F, F = FNMR(0); lower is better; undefined when F = 0
+    random_reference: 1 (exact for a constant score; the expectation of a random order)
+    oracle: FNMR(a) = max(0, F - a) / (1 - a); closed-form area min(F,0.2) + (1-F) ln(1 - min(F,0.2))
+    gain: (1 - nAUC) / (1 - nAUC_oracle), reported only when F > 0
+
+  bootstrap:
+    weights: a probe's weight is the number of times its person was drawn
+    paired: the same replicates, probes, labels and threshold for every score
+    replicates_without_failures: counted and reported; more than 2.5 % of them makes the list not estimable
+
+  estimability:
+    min_failures: 20
+    min_failing_identities: 10
+    max_excluded_share: 0.01   # missing features or scores among eligible probes
+
+  verdict:
+    delta_blur: nAUC(M-primary) - nAUC(blur)
+    delta_detector: nAUC(M-primary) - nAUC(detector confidence)
+    supported: both 95 % intervals entirely below 0
+    not_supported: either interval entirely above 0
+    inconclusive: otherwise, or not estimable, or excluded share above the limit
+    primary: arcface_r50@scrfd, and only if clean and clean-sface agree
+    secondary: sface@scrfd, the same rule, reported separately; it never changes the primary verdict
+
+  validation_use: >-
+    validation is read only by 'study rq3', after every model is frozen and the
+    precision appendix is complete; nothing is tuned on it, and a result seen on
+    it never changes a model, feature or rule (any later change is a new,
+    recorded decision and a new plan hash)
+
+  limitations:
+    - Comparison-level only; acquisition and enrolment failures are outside the curve.
+    - Threshold uncertainty is not in the bootstrap intervals.
+    - Cleaning removes some genuine but hard photos, so clean lists lose failures a quality score should catch.
+    - Raw failures include wrong-person photos, which no quality score can explain.
+    - M-primary features (brightness, contrast, noise, face size) still correlate with blur and detector confidence; "beats" means better ranking, not cause.
+    - About 40-50 ArcFace failures are expected per clean validation list; intervals will be wide and an inconclusive verdict is likely even if an effect exists.
+    - The two clean lists share most probes; agreement shows robustness to the cleaner, not a replication.
+    - YuNet crops are not studied; scores are pipeline-specific and transfer is exploratory.
+    - Probes without a YuNet face have no detector-disagreement value and are excluded; if they exceed 1 % of eligible probes the list is inconclusive.
+    - blur_hf_share is a ratio; under heavy blur 8-bit quantisation noise dominates and it rises again (the deciding blur baseline, Laplacian variance, is monotone).
+    - Validation is reused by later phases; only the sealed test split is independent.
+    - Pretrained models, one company, CPU laptop; not deployment evidence.
+
+  # ------------------------------------------------------------ precision appendix
+  precision_appendix:
+    status: complete
+    completed: 2026-11-15
+    # Procedure (training split only, never validation outcomes): for each
+    # pipeline and list, from 'quality fit' output: training failures and
+    # failing people; projected validation failures = training failures x
+    # (validation people / training people); out-of-fold paired deltas on the
+    # training split with identity-bootstrap intervals, and the projected
+    # validation half-width = training half-width x sqrt(training people /
+    # validation people). Recorded here, the hash updated, before 'study rq3'.
+    #
+    # Filled from the R4 fit (owner-approved, 2026-11-15). The only input from
+    # the validation split is its number of people (357, from splits.parquet);
+    # no validation image, score or outcome was read. Training people = people
+    # in each training comparison population; validation people = everyone in
+    # the validation split, so projections are slightly generous (about 1-3 %).
+    # Nothing in the analysis above changed when this appendix was filled: the
+    # estimability rule stays 20 failing probes from at least 10 people.
+    source: quality fit --split train (R4), 1000 identity replicates, seed 20261112
+    validation_people: 357
+    # The six frozen models were fitted while this appendix was pending. They
+    # are bound here by their own hashes: 'study rq3' accepts a model fitted
+    # under the pre-appendix plan hash only if its hash is listed below.
+    models_fitted_under_plan_sha256: adfe014d5c1b9508dbb8857461c8a8df6f36eddd67399185e6d889eaf114bd61
+    values:
+      "arcface_r50@scrfd/raw":
+        model_sha256: 1fb6702cf66710c3056bdb056536624163dda63fcd83f3fa29b27a2620e9f94d
+        training_people: 886
+        training_probes: 9623
+        training_failures: 262
+        training_failing_people: 138
+        projected_validation_failures: 105.6
+        projected_validation_failing_people: 55.6
+        projected_estimable: true
+        oof_delta_blur: {value: -0.469038, low: -0.567199, high: -0.380514}
+        oof_delta_detector: {value: -0.344497, low: -0.424741, high: -0.273507}
+        projected_validation_half_width: {blur: 0.147049, detector: 0.119125}
+      "sface@scrfd/raw":
+        model_sha256: 55e334ed1b74ec9471c7c1026b1497555a31665f5ecbc16279b2617213ddaa21
+        training_people: 886
+        training_probes: 9623
+        training_failures: 780
+        training_failing_people: 256
+        projected_validation_failures: 311.1
+        projected_validation_failing_people: 103.2
+        projected_estimable: true
+        oof_delta_blur: {value: -0.167067, low: -0.216066, high: -0.122356}
+        oof_delta_detector: {value: -0.121606, low: -0.164655, high: -0.079706}
+        projected_validation_half_width: {blur: 0.073814, detector: 0.066913}
+      "arcface_r50@scrfd/clean":
+        model_sha256: e88fcb6fb8a1f9c06b8cf31bb6e374c52f5adc6acb76d179722341738c1854da
+        training_people: 850
+        training_probes: 9318
+        training_failures: 42
+        training_failing_people: 12
+        projected_validation_failures: 17.6
+        projected_validation_failing_people: 5.0
+        projected_estimable: false
+        oof_delta_blur: {value: -0.012725, low: -0.211202, high: 0.218914}
+        oof_delta_detector: {value: 0.084078, low: -0.064374, high: 0.350478}
+        projected_validation_half_width: {blur: 0.331842, detector: 0.320065}
+      "sface@scrfd/clean":
+        model_sha256: f481f41b27ac464f9e3e24bcc6d45a63edaeb9c442b1a33e914fab7575662ec9
+        training_people: 850
+        training_probes: 9318
+        training_failures: 540
+        training_failing_people: 153
+        projected_validation_failures: 225.5
+        projected_validation_failing_people: 64.3
+        projected_estimable: true
+        oof_delta_blur: {value: -0.042117, low: -0.102656, high: 0.021654}
+        oof_delta_detector: {value: -0.028479, low: -0.082033, high: 0.027169}
+        projected_validation_half_width: {blur: 0.095907, detector: 0.084251}
+      "arcface_r50@scrfd/clean-sface":
+        model_sha256: c89fe11852a9eddc09ffcd53340475a57406eecff1aa39882a5d842714db00d4
+        training_people: 796
+        training_probes: 8795
+        training_failures: 46
+        training_failing_people: 16
+        projected_validation_failures: 20.6
+        projected_validation_failing_people: 7.2
+        projected_estimable: false
+        oof_delta_blur: {value: -0.026758, low: -0.192591, high: 0.189195}
+        oof_delta_detector: {value: 0.038975, low: -0.113717, high: 0.250594}
+        projected_validation_half_width: {blur: 0.285044, detector: 0.271997}
+      "sface@scrfd/clean-sface":
+        model_sha256: 33493bcaa74e7ca00191a426725fec0de73b86e9c86a46223d3d6df57918abdd
+        training_people: 796
+        training_probes: 8795
+        training_failures: 313
+        training_failing_people: 121
+        projected_validation_failures: 139.5
+        projected_validation_failing_people: 54.3
+        projected_estimable: true
+        oof_delta_blur: {value: -0.003234, low: -0.05209, high: 0.048887}
+        oof_delta_detector: {value: 0.035615, low: -0.021716, high: 0.092535}
+        projected_validation_half_width: {blur: 0.07539, detector: 0.085301}
+    power_note: >-
+      Low statistical power for the primary pipeline on the deciding lists.
+      ArcFace R50 + SCRFD has 42 training failures from 12 people on clean and
+      46 from 16 on clean-sface, projecting about 17.6 failures from about 5.0
+      people (clean) and 20.6 failures from about 7.2 people (clean-sface) on
+      validation - below the frozen minimum of 20 failures from 10 people on both
+      lists. The primary verdict is therefore expected to be 'inconclusive (not
+      estimable)'; if a list is estimable, the projected half-widths of about
+      0.29-0.33 mean only a very large effect could be detected. Such an outcome
+      means the data cannot answer the question for ArcFace on cleaned lists; it
+      is not evidence that the learned score fails. The rule is not relaxed. The
+      secondary SFace + SCRFD analysis is projected estimable on every list
+      (about 140-311 failures, half-widths about 0.07-0.10); raw is descriptive.

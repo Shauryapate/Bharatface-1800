@@ -196,14 +196,30 @@ def write_run(
     return name
 
 
-def run_header(plan: dict[str, Any], study: str, split: str, lists: Sequence[str]) -> dict:
+def run_header(
+    plan: dict[str, Any],
+    study: str,
+    split: str,
+    lists: Sequence[str],
+    *,
+    replicates: int,
+    seed: int,
+) -> dict:
+    """The run's header. ``replicates`` and ``seed`` are the values actually used
+    (an override included), never the plan's alone (F10); with the plan's values
+    the header is byte-identical to before."""
     return {
         "study": study,
         "split": split,
         "lists": list(lists),
         "created": datetime.now(tz=UTC).isoformat(timespec="seconds"),
         "plan": {"version": plan["version"], "sha256": plan["sha256"]},
-        "bootstrap": {"unit": "identity", **plan["bootstrap"]},
+        "bootstrap": {
+            "unit": "identity",
+            **plan["bootstrap"],
+            "replicates": int(replicates),
+            "seed": int(seed),
+        },
         "operating_point_fmr": plan["operating_point_fmr"],
     }
 

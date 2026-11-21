@@ -1,0 +1,82 @@
+# Phase 9 (RQ6) appendix to plan_rq6.yaml. Separate file with its own hash, so
+# filling it never changes the plan's hash (A108).
+#
+# STATUS: pending. Every training-only section below is empty and may be filled
+# only from training-split outputs, each step separately approved by the owner,
+# before the validation split is read. When complete, its SHA-256 is recorded as
+# a decision and pinned in studies/plan_rq6.py; 'study rq6' refuses to run while
+# it is pending or if its hash differs. No validation or test value ever enters it,
+# except the validation split's number of people (for projections).
+#
+# The synthetic benchmark record (last section) is filled now: it justifies the
+# optimiser and Cllr_min constants of the plan. It is feasibility evidence on
+# generated data, not a research result.
+
+version: rq6-appendix/v1
+plan: plan_rq6.yaml   # its frozen SHA-256 is recorded here when this file is filled
+status: pending
+
+precision_projection:   # plan section precision_projection; training only
+  status: pending
+  validation_people: null
+  values: {}   # per pipeline/list - training B0 failures and failing people (P1, P2; end to end, comparison level), projections, out-of-fold D and half-width
+
+delta:   # plan section calibration.delta; training only
+  status: pending
+  epsilon_1e-4: null
+  epsilon_1e-5: null
+  epsilon_1e-3: null
+  loss_k: {}
+
+q_maps:   # final Q per pipeline/list: breakpoint count, fitted range, folds used
+  status: pending
+  values: {}
+
+thinning:   # per fitting set: N_S, tau, tail count, ties at tau, kept count, N_hat / N_S
+  status: pending
+  values: {}
+
+folds:   # people and usable folds per level
+  status: pending
+  values: {}
+
+fits:   # lambda chosen, iterations, final max |gradient|, refusal reasons
+  status: pending
+  values: {}
+
+models:   # SHA-256 of every frozen F1_final, F1_k, F1_kj, Q, Q_k
+  status: pending
+  values: {}
+
+benchmark_record:   # synthetic only, 2026-11-16 to 2026-11-17; scripts were scratch files outside the repository
+  status: complete
+  environment: >-
+    Intel i3-1215U (8 logical CPUs), 15 GB RAM, native Linux; project Python
+    3.12.3, NumPy 2.5.4 with OpenBLAS; one thread per process
+    (OPENBLAS_NUM_THREADS=1); python -E -s; no private settings or data
+  cllr_min_exact:
+    cases: 407 generated cases (5-400 points; genuine share 1-90 %; heavy ties; integer and arbitrary non-negative weights incl. zeros; all-tied, pure and mixed blocks; zero class totals)
+    largest_difference_vs_brute_force_pav: 2.2e-16 bits
+    undefined_cases_agreed: 18 of 18
+    float64_worst_case: 7,436,500 tie groups -> 72,639 runs; 0.267 s per replicate; peak 709 MB; equal to brute force within 2.2e-16
+    supports: test tolerance 1e-9 bits
+  newton:
+    derivative_check: 36 parameters, 400 rows, central differences h = 1e-6 - gradient error 2.8e-10, Hessian error 7.4e-10, Hessian symmetric
+    convergence: >-
+      64 fits of about 117,000 rows, 17 features, lambda 1e-4 to 10, 8 cases
+      (typical, correlated, ill-conditioned, near-separable, degenerate, no
+      signal, heavy-tailed features, poor start); every fit reached
+      max |gradient| < 1e-8, worst 18 iterations; 5 stalled between 1.5e-10 and
+      1.7e-9 (floating-point floor); objective never increased; |eta| bound never hit
+    supports: tolerance 1e-8 and cap 100 iterations
+  c1:
+    cases: >-
+      8 cases x 5 seeds, about 116,800 rows, plus boundary cases of 500 genuine /
+      5,000 impostor rows; the earlier one-sided check missed reverse separation
+      (false convergence at slopes -221 and -323); the two-sided rule refused
+      every separated case and fitted every overlapping one (minimal overlap: slope 43.1)
+    supports: the two-sided separation rule and no fallback start
+  memory_and_runtime:
+    p2_peak_memory: about 0.79 GB (8.3 M synthetic impostor pairs)
+    bootstrap_summary_per_replicate: P1 0.017 s, P2 0.118 s
+    fit_time: about 0.45 s at 117,000 rows

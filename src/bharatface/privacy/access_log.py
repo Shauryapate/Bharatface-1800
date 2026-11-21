@@ -1,6 +1,9 @@
 """Append-only access trail.
 
 Governance: *every command that reads private data appends to ``access.log``*.
+One deliberate exception (owner decision, A118/A120): a ``forget`` that refuses -
+a preflight refusal, the A111 block or another erasure holding the lock - reads
+only to decide, changes nothing and writes no line.
 The log is the evidence that test-split discipline held and that nobody read
 what they should not have — so it must itself be harmless to keep: a line
 records **what kind** of data was touched and **how much**, never which person.
@@ -69,7 +72,8 @@ def record(
     }
     line = json.dumps(entry, sort_keys=True, separators=(",", ":"))
     path = private_root / LOG_FILE
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    # O_NOFOLLOW: a symlinked access.log is refused, never written through (A118).
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "a", encoding="utf-8") as handle:
         handle.write(line + "\n")
     return line

@@ -1,0 +1,67 @@
+# RQ6 training-only configuration for steps R0 (fusion embed) and R1 (fusion fit).
+# Holds only the training fields R0 and R1 need, copied from the frozen RQ6 and
+# RQ3 plans, and no value from or about any other split. R0 and R1 read this
+# file alone (its SHA-256 is pinned in code and in the RQ6 plan), never the full
+# plan files. A repository check compares every value with the frozen plans, the
+# code constants and vision/models.yaml (mapping in A110). The P1 and P2 list
+# hashes are the content hashes printed by the owner-approved
+# 'protocols build --split train' runs of 2026-11-15 (phase 8 step R1).
+version: rq6-train/v1
+train_split: train
+operating_point_fmr: 0.001
+bootstrap: {replicates: 1000, seed: 20261112, level: 0.95, unit: identity}
+pipelines: [sface@scrfd, arcface_r50@scrfd]
+lists:
+  raw:
+    directory: train
+    p1_sha256: 40367995abd5d9b69157c40cd738e93fae6ac7e605d34629df8d6812bc57a49c
+    p2_sha256: 4048c3b83a049a73c13a68bdd5ab7f8c794a8c0f7d646dce21c726a8872121f5
+  clean:
+    directory: train-clean
+    p1_sha256: 50004068968f208773eb6452000d906417afc36de2ee74f4a58a79b668a7da60
+    p2_sha256: c0e6220339a331dbe3e406e9f5805db7ddd5f45d77bd98c273652f7ef79c4fc1
+  clean-sface:
+    directory: train-clean-sface
+    p1_sha256: 140a440402a9a22815935a2e2aa1390f928c8291d2755bd953b939805ddb2f76
+    p2_sha256: f5f0d82b171c01fec27f6fdc3db6bc382f8389f17f508a209d00c62a9dc4a14b
+features:
+  version: quality-features/v1
+  table: features-train
+  sha256: 0011106fbcdaccaf4240292bd071f5bfab6276b76b67f65991464df674af44c8
+  names: [lum_p05, lum_p50, lum_p95, clip_dark, clip_bright, contrast, lr_asymmetry,
+          noise_sigma, log_iod, log_face_frac, abs_yaw, abs_roll, align_residual,
+          second_area_ratio, det_disagree_nme, hour_sin, hour_cos]
+stores:
+  sface@scrfd:
+    directory: sface__scrfd__train
+    model: sface
+    weights_file: face_recognition_sface_2021dec.onnx
+    weights_sha256: 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79
+  arcface_r50@scrfd:
+    directory: arcface_r50__scrfd__train
+    model: arcface_r50
+    weights_file: w600k_r50.onnx
+    weights_sha256: 4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43
+  crops: scrfd
+fit:
+  lambda_grid: [0.0001, 0.001, 0.01, 0.1, 1.0, 10.0]
+  folds: {n: 5, salt: rq6-folds/v1}
+  thinning: {tail_share: 0.99, keep_mod: 100, salt: rq6-imp/v1}
+  optimiser:
+    tolerance: 1.0e-8
+    max_iterations: 100
+    eta_bound: 50.0
+    log_b_bound: 50.0
+    armijo: 1.0e-4
+    min_step: 9.313225746154785e-10
+    mu_ladder: [0.0, 1.0e-8, 1.0e-7, 1.0e-6, 1.0e-5, 1.0e-4, 0.001, 0.01, 0.1, 1.0, 10.0, 100.0]
+  model_selection: {min_fold_impostors: 10000, minimum_usable: {5: 3, 4: 3, 3: 2}}
+  calibration: {epsilon: 1.0e-4, sensitivity: [1.0e-5, 0.001], min_outer_folds: 3, min_inner_folds: 3}
+  precision: training_side_only
+rq3_training_evidence:   # RQ3 precision appendix, training fields only
+  arcface_r50@scrfd/raw: {training_probes: 9623, training_people: 886, training_failures: 262, training_failing_people: 138}
+  sface@scrfd/raw: {training_probes: 9623, training_people: 886, training_failures: 780, training_failing_people: 256}
+  arcface_r50@scrfd/clean: {training_probes: 9318, training_people: 850, training_failures: 42, training_failing_people: 12}
+  sface@scrfd/clean: {training_probes: 9318, training_people: 850, training_failures: 540, training_failing_people: 153}
+  arcface_r50@scrfd/clean-sface: {training_probes: 8795, training_people: 796, training_failures: 46, training_failing_people: 16}
+  sface@scrfd/clean-sface: {training_probes: 8795, training_people: 796, training_failures: 313, training_failing_people: 121}

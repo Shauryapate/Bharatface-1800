@@ -567,7 +567,7 @@ def run(
     primary = cfg["primary_pipeline"]
     by_list = {v: r[primary]["verdicts"]["overall"] for v, r in results.items()}
     metrics = {
-        **common.run_header(plan, "rq4", split, lists),
+        **common.run_header(plan, "rq4", split, lists, replicates=replicates, seed=seed),
         "question": cfg["question"],
         "hypothesis": cfg["hypothesis"],
         "inputs": inputs,

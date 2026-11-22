@@ -16,7 +16,7 @@ REAL_CONFIG="$REPO/src/bharatface/studies/plan_rq6_train.yaml"
 # Empty until the owner records it; a real step refuses while it is empty. This
 # file is covered by the approved manifest, whose hash the owner holds outside
 # the repository - so this value is anchored by that hash, not by itself.
-APPROVED_IMAGE_ID=""
+APPROVED_IMAGE_ID="sha256:c17e1c7dbd649f835896aecb1cb821db0a0274601d75f023d2ba446454bf1f12"
 MANIFEST_NAME=approved-code.sha256
 
 HARDEN=(--rm --network none --read-only --tmpfs /tmp --cap-drop ALL

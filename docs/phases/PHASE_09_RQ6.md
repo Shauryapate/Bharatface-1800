@@ -1069,7 +1069,7 @@ outside R0, or rewritten by an erasure, refuses. Only then does it print R1's
 mounts. Paths holding a comma or a line break refuse (they would change the
 mount specification). Last, it asks Docker (bounded, 20 s each) for any
 container named `bf-real-R1` or `bf-rehearsal-R1` **in any state**: one that
-exists refuses, so a name conflict never reaches `docker run` and a running fit
+exists refuses, so a name conflict never reaches `docker create` and a running fit
 is never joined; a Docker that cannot answer refuses too (fail closed).
 
 **Container lifecycle (W-2, amended 2026-11-21).** Just before the run the step
@@ -1095,44 +1095,114 @@ passes Docker's error text through.
   recovery "ambiguous R1" below.
 - **Docker exits non-zero but the container may still run:** nothing is
   classified (a late line would change the outcome); wait, then classify.
+
+**Create, then start (W-B, A122, amended 2026-11-22).** The step no longer uses
+`docker run`. It makes a random 128-bit run label (`bf.r1.run=<32 hex>`, known
+only to this invocation), then `docker create --label <it> --name bf-<mode>-R1`
+(same hardening, mounts and command as before), checks that Docker lists exactly
+one container with this run's name **and** label, that `docker inspect` proves
+it this run's (name, label and image all equal) and that it is `created` and
+never started (`StartedAt` `0001-01-01T00:00:00Z`), and only then runs
+`docker start --attach <full ID>`. Only this step ever starts the container, by
+its full ID, so a container of this run that this step did not start has run
+nothing.
+
+**Ownership (how it is verified).** Docker is asked, bounded, for the containers
+that have this run's exact name **and** this run's label (`ps --all --no-trunc`
+with both filters), which gives each one's full ID and state. A listing alone
+never leads to an action; the late-create watch only lists. Before any action
+on a container, the step inspects it by that listed full ID and requires its
+name, its `bf.r1.run` label and its image all to equal this run's; a removal
+also requires it to be `created` with `StartedAt` `0001-01-01T00:00:00Z`. The
+action (`rm`, `kill` or `stop`) then names that same full ID, in the same round.
+A container that the listing shows as exited, dead or removing is left alone
+(`--rm` removes it). A failed, timed-out or mismatching inspection, a `created`
+container with a start time, or a state the step does not know stops the
+clean-up, which then records nothing; a container that vanishes between the
+listing and the inspection is therefore reported as unresolved, never as
+settled. One that starts or vanishes between the inspection and `docker rm` is
+not removed (`rm` without `-f` refuses a running container) and no removal is
+claimed; the next round sees what Docker then lists. The step does not check the
+ID's format itself; the rehearsal confirmed that Docker lists the full 64-hex
+ID. A container without this run's label - another run's, an unrelated one, one
+that merely shares the name - is never listed by these queries and so never
+touched; the pre-run check, by name alone, refuses to start while any container
+of either R1 name exists in any state.
+
+**Clean-up (`settle`).** Used after an interruption, a failed create and a failed
+start. At most 21 rounds, 2 s apart; each round lists this run's containers and
+proves each one before acting:
+
+- **created, never started:** removed by its full ID with `docker rm` - never
+  `-f`, so Docker refuses if it has started meanwhile (the next round then sees
+  it running). A removal is reported only once Docker no longer lists it;
+- **running:** SIGINT (`docker kill --signal INT <ID>`, so the fit records
+  `fusion-fit-failed`); after 15 rounds, one bounded `docker stop --time 30`;
+- **exited, dead, removing:** settled (`--rm` removes it).
+
+It returns success only when, by Docker's own answer, none of this run's
+containers remains or each has exited; otherwise the step records nothing and
+names the owner recovery.
+
+**Late-create watch.** When the create was interrupted or failed, the daemon may
+still finish a request it had already accepted. The step then watches for this
+run's container for 15 checks, 1 s apart, before `settle`. If none appeared, it
+says so and names the label to look for later (the residual below).
+
 - **Interrupted** (Ctrl-C, TERM, HUP; Docker runs in the background, so the
-  signal is handled at once; amended 2026-11-21, W-B): in this order -
+  signal is handled at once): in this order -
   1. The step ends the Docker client first (KILL), if it is still this script's
      own child, so it can send no further create or start request.
-  2. Only then does it stop this run's container, by its exact name (checked
-     absent before the launch): SIGINT (`docker kill --signal INT`, so the fit
-     records `fusion-fit-failed`), then, if it has not stopped, a bounded
-     `docker stop --time 30`. No other container is touched.
-  3. It classifies only once the container has stopped; if it has not, it
-     records nothing and names the owner recovery.
+  2. If the create was in flight: the late-create watch.
+  3. `settle` (above).
+  4. It classifies only once `settle` succeeded; otherwise it records nothing and
+     names the owner recovery.
 
   The client is found through bash's `$!`, which the launch itself sets, so a
   signal at any moment of the launch either comes before it (no client yet) or
   after it (then `$!` names the client). The child check stops a reused PID from
-  ever being signalled. Nothing is ever deleted, overwritten or reset.
-- **How long the clean-up can take (W-D).** Every step has a fixed bound in
-  `r1-step.sh`:
+  ever being signalled.
+- **The create failed** (Docker non-zero; a daemon refusal such as 125, or a
+  client failure after the daemon accepted the request): the late-create watch,
+  then `settle`, then the classification. Even a plain name conflict therefore
+  takes about 15 s.
+- **The start failed** (Docker non-zero): a container that may still run is never
+  classified; otherwise `settle`, then the classification.
+- **Signals during the clean-up.** From the moment the clean-up begins, Ctrl-C,
+  TERM and HUP are ignored (set before the EXIT trap is cleared, so no signal
+  can arrive unhandled) until it has finished; only SIGKILL stops it. The
+  default handling is restored once the post-start clean-up has finished -
+  after a successful run, or after a failed start that `settle` resolved -
+  before the final report; after a failed create the step exits with the
+  signals still ignored. Nothing is ever deleted, overwritten or reset other
+  than this run's own never-started container.
+- **How long the clean-up can take (W-D, amended 2026-11-22).** Every step has a
+  fixed bound in `r1-step.sh`; each Docker call in the clean-up runs under
+  `timeout -k 5 20` (25 s at most), except `docker stop` (`timeout -k 5 40`,
+  45 s):
 
   | Step | Bound |
   |---|---|
   | end the client (KILL, cannot be caught) | immediate |
-  | `docker kill --signal INT` (`timeout -k 5 20`) | 25 s |
-  | up to 15 status checks (`timeout -k 5 20` each) and 2 s pauses | 15 × 27 s = 405 s |
-  | `docker stop --time 30` (`timeout -k 5 40`) | 45 s |
-  | up to 5 more status checks and pauses | 5 × 27 s = 135 s |
-  | the final status check | 25 s |
-  | **total** | **635 s, about 10 min 35 s** |
+  | late-create watch, only after an interrupted or failed create: 15 × (one listing + 1 s) | 15 × 26 s = 390 s |
+  | `settle`: 21 rounds × (one listing + one `inspect` + at most one action + 2 s) | see below |
+  | — worst case, a never-started container whose `docker rm` times out every round | 21 × 77 s = 1,617 s |
+  | — worst case, a running container (SIGINT once, `docker stop` once) | 21 × 52 s + 25 s + 45 s = 1,162 s |
+  | after a failed start, the "still running" listing before `settle` | 25 s |
+  | **worst total** (interrupted or failed create, then the `rm` case) | **2,007 s, about 33 min 30 s** |
 
   The bound assumes three things. First, `timeout` kills each Docker client
   after its grace period and the client then exits; a process stuck in
-  uninterruptible I/O would not. Second, the 2 s pauses are not stretched (a
+  uninterruptible I/O would not. Second, the pauses are not stretched (a
   suspended or overloaded host would stretch them). Third, the last step,
   reading the run's few `access.log` lines (at most 1 MiB, not under a
-  timeout), finishes in seconds. It is reached only when Docker exceeds every
-  timeout; with a responsive Docker and a fit that honours SIGINT, the
-  clean-up takes seconds. Ctrl-C, TERM and HUP are ignored during the clean-up
-  so that it finishes. Before the launch, the container checks take at most
-  2 × 25 s; after a non-zero Docker exit, the final check takes at most 25 s.
+  timeout), finishes in seconds. The worst case is reached only when Docker
+  exceeds every timeout. With a responsive Docker and a fit that honours SIGINT,
+  the synthetic rehearsal measured about 2.3 s for a clean-up that removed a
+  never-started container and about 2.2 s for one that stopped a running fit; a
+  watch that finds nothing takes about 15 s. After a failed start (no watch),
+  the worst case is 25 s + 1,617 s = 1,642 s. Before the launch, the container
+  checks take at most 2 × 25 s.
 
 **Erasure and R1 (W-3).** R1 holds no lock that `forget` sees, and R1's quiet
 window is checked only when it starts. So:
@@ -1177,35 +1247,72 @@ A refused erasure writes no line by owner decision (A118, A120).
 | a STOP before Docker (approval, binding, folders, quiet window, an existing R1 container) | nothing was started or written; fix the cause; a binding refusal on stores you did not change is an owner decision (never re-anchor to fit); an existing R1 container is resolved as its own run first (never removed to make room) |
 | "the fit never started" (`none`) | the fit wrote no model and no proposal; the only new file is the empty or partial `fusion/r1-result-<UTC>.json` the STOP names. Keep it (never delete or overwrite it; a rerun writes a new timestamped one). Fix the Docker or start-up cause named in Docker's own error, then rerun |
 | ambiguous R1: "may still be running", `started`, `unknown`, or Docker 0 without an end line | no erasure, no rerun. Wait until both `ps` commands above print nothing (never kill an unidentified container); then run the `--state` command the STOP printed. `failed`/`none`: as their rows. `ended`: the fit finished; run the same command again, which keeps identical models and the identical proposal and prints the result. `started`/`unknown`: the container was killed or something else wrote to the log. Record it, then rerun the same command as in "failed or interrupted" |
-| any **interrupted** R1 (Ctrl-C, TERM, HUP), whatever the STOP said - including "the fit never started" - and any `bf-real-R1` or `bf-rehearsal-R1` container found later | treat it as an **ambiguous R1 attempt** (W-B daemon race, below): no other R1 run and no privacy erasure until the owner has inspected and resolved it. Inspect with both `ps --all` commands above, more than once, a few minutes apart. Resolve a container that appears as its own run: wait until it shows `exited` or is gone; a `created` one that never started ran nothing. Record what was found and decided. Never delete, remove or prune a container, image, volume or any other resource automatically, and never touch an unrelated one |
+| any **interrupted** R1 (Ctrl-C, TERM, HUP), or a failed create or start, whatever the STOP said - including "the fit never started" - and any `bf-real-R1` or `bf-rehearsal-R1` container found later | the step has already removed its own never-started container or stopped its own running one where it could prove it this run's (W-B, A122, below). Still treat the run as an **ambiguous R1 attempt** until checked: no other R1 run and no privacy erasure until the owner has inspected. Inspect with both `ps --all` commands above, more than once, a few minutes apart, and with the label the step printed (`docker --context rootless ps --all --filter label=bf.r1.run=<label>`). A container carrying that label that appears later should be `created` and never started (only the step starts it). The owner removes it only after all of these checks: (1) list it by the exact run label, untruncated: `docker --context rootless ps --all --no-trunc --filter label=bf.r1.run=<label> --format '{{.ID}} {{.Names}} {{.State}}'` - exactly one line, state `created`; (2) capture that line's full ID (64 hex characters with `--no-trunc`; the step itself does not validate the ID's format, so the owner reads it); (3) inspect that exact ID: `docker --context rootless inspect --format '{{.Name}} {{index .Config.Labels "bf.r1.run"}} {{.Image}} {{.State.Status}} {{.State.StartedAt}}' <full ID>` must print `/bf-<mode>-R1`, the exact run label, the expected image ID (A119's for a real run), `created` and `0001-01-01T00:00:00Z`; (4) remove it only by that same full ID: `docker --context rootless rm <full ID>` (never `-f`); (5) confirm that the listing from check (1) now prints nothing. If any check fails - no line or more than one, another name, label or image, a start time, the container is running or in any state but `created`, `docker rm` refuses, or ownership is in any way ambiguous - stop, remove nothing and seek review. Any other container - without that label, with another label or running - is resolved as its own run: wait until it shows `exited` or is gone. Record what was found and decided. Never prune, never use `-f`, never remove by name alone, and never touch an unrelated container, image or volume |
 | failed or interrupted, some models written, no proposal | rerun the same command: refits are deterministic, so identical frozen models are kept untouched and the missing ones written; the proposal is written at the end |
 | "a different frozen model exists" or "a different appendix proposal exists" | the inputs differ from the earlier fit: stop. Owner decision: move `fusion/models/` and the proposal aside to `fusion-rejected/<UTC>/` (never delete), record why, approve a new run |
 | "a proposal draft from an interrupted fit exists" | owner: move `fusion/appendix-proposal.json.tmp` aside, then rerun |
 | the stores were erased or rebuilt after anchoring | R1 refuses; a new approved R0 and new anchors (A120) are needed |
 
-**Remaining W-B Docker daemon race (documented 2026-11-21; not verified with
-real Docker).** `docker run` is a client that sends the daemon separate requests:
-create, then start. When the step is interrupted, it kills the client first, so
-no *new* request is sent. Killing the client does **not** guarantee that the
-daemon cancels a request it has already accepted.
+**W-B: the Docker daemon race (documented 2026-11-21; closed as far as it can be
+by A122, 2026-11-22).** A Docker client sends the daemon requests that the daemon
+may still complete after the client is killed. The first synthetic R1
+rehearsal (2026-11-22, before A122) showed it: a Ctrl-C during `docker run`
+left a `created` container that appeared after the step had reported "the fit
+never started". With create, then start (above):
 
-- **A late create.** If the daemon was still processing a create while the
-  step's last `ps` check saw no container, a `created` container named
-  `bf-<mode>-R1` can appear **after** the script's final inspection, even though
-  the step reported "the fit never started".
-- **A late start.** A start already in flight concerns a container that already
-  exists, so the step's checks see it (as `created` or `running`) and either stop
-  it or report "may still be running".
-- **Consequence for the owner.** Every interrupted R1 is an ambiguous R1 attempt
-  (the recovery row above). Before another R1 run or any privacy erasure, the
-  owner inspects for both R1 container names and resolves what is found. The
-  step's own pre-run check also refuses any such container in any state.
-- **Never automatic.** No container or other resource is ever deleted, removed
-  or pruned by the step or as part of the recovery.
+- **A late create** is caught by the late-create watch and removed by its full
+  ID once proven this run's and never started. One that lands **after** the
+  15-check watch is not: it stays `created`, carries this run's label, has run
+  nothing and can only be started by this step, which never will. The step says
+  so and prints the label; the next run refuses while it exists (the pre-run
+  check), and the owner removes it only through the checked procedure in the
+  recovery table (list by the exact label with `--no-trunc`, inspect that full
+  ID for name, label and image, `docker rm` by that ID, never `-f`; stop and
+  seek review if anything fails or is ambiguous).
+- **A late start** concerns a container that already exists, so `settle` sees
+  it: `docker rm` without `-f` is refused for a running container, and the next
+  round stops it with SIGINT. A removal is never claimed for it.
+- **Automatic removal is limited** to this run's own never-started container,
+  proven by name, label, image and full ID, removed with `docker rm` (never
+  `-f`). Nothing else - no other container, image, volume or resource - is ever
+  removed or pruned, by the step or as part of the recovery.
 
-The rehearsal should include an interruption during the create, to observe
-what the daemon actually does. A create-then-start split that would close the
-late-create window is proposed but not approved.
+**Synthetic Docker rehearsal of the create-then-start lifecycle, 2026-11-22
+(A122 evidence; synthetic world, rootless context, the local image
+`sha256:c17e1c7d…1f12`, approves nothing).**
+Seven R1 runs on a fresh world whose synthetic manifest pinned this
+`r1-step.sh`:
+
+| Run | What happened | Result |
+|---|---|---|
+| normal (three runs) | output streamed to the result file; models and proposal identical across reruns; Docker events recorded for the second and third run only (the rehearsal driver lost them for the first): create, attach, start, die (exit 0), destroy (`--rm`) | each exit 0, `ended` |
+| Ctrl-C to the step's process group just after the create | this run's never-started container proven and removed with `timeout -k 5 20 docker rm <full ID>` (no `-f`); Docker events: create, destroy only; removal reported truthfully | exit 130, `none` |
+| Ctrl-C during the preflight | no container, no result file, no log line (bash's default handling, before the traps are set) | ended by SIGINT (a shell shows 130; the driver reported −2) |
+| Ctrl-C while the start was in flight | the daemon still started the container (the late-start race); no `rm`; stopped with `docker kill --signal INT <full ID>`; destroyed by `--rm` | exit 130, `none` |
+| Ctrl-C mid-fit, then three more Ctrl-Cs to the same group during the clean-up | the clean-up finished; `docker rm` without `-f` sent to the running container by the rehearsal driver was refused by Docker ("container is running") | exit 130, `failed` |
+
+Confirmed on real Docker: the label filter with `--no-trunc` (full 64-hex IDs;
+a wrong label matches nothing), the `inspect` format the step parses, `StartedAt`
+`0001-01-01T00:00:00Z` for a never-started container, `start --attach` streaming
+and exit-code pass-through, `rm` without `-f` refusing a running container,
+the transient `dead` and `removing` states, and the `timeout -k 5 20` wrapper on
+the clean-up's `ps`, `inspect`, `rm` and `kill` calls (`docker stop` never ran,
+see item 3 below). No container of any other name had any event; the inventory was
+the same (empty) before and after.
+
+**Not verified with real Docker (limitations; covered by the stub tests in
+`tests/test_r1_step.py` and fail-closed by design):**
+
+1. a create that fails **without** a signal (a name conflict that appears after
+   the pre-run check, or a client failure after the daemon accepted the
+   request): reproducing it would need an extra container or killing the Docker
+   client by hand, outside the approved driver;
+2. a late create that lands **after** the 15-check watch: the real daemon always
+   finished the create within about 0.1 s;
+3. a Docker call that exceeds its timeout, and the bounded `docker stop` (it
+   needs a hung daemon or a container that ignores SIGINT);
+4. the protection of an unrelated container actually present on the daemon:
+   none existed, and creating one was outside the rehearsal's scope.
 
 R1's *output* does not block an erasure: model files hold no identifiers, and
 `study rq6` already refuses models whose training inputs changed. A *running*
@@ -1214,7 +1321,9 @@ or unresolved R1 run does: see "Erasure and R1 (W-3)" above.
 **Limits.** Those of A119 apply. The container can read `access.log`'s aggregate
 lines (it holds no identifiers by design); the alternative, an R1 attempt log,
 would change the A112-A117 verifier. R1's memory and run time on real data are
-unmeasured: the Docker rehearsal must run first. The rehearsal
+unmeasured; on the synthetic world (900 training people) a fit took about 2 to
+3.5 minutes, with a peak of about 191 MiB of the 4 GiB limit (the first R1
+rehearsal; memory was not sampled in the A122 rehearsal). The rehearsal
 (`r1-step.sh rehearsal`, after both R0 rehearsal steps were appended and gated,
 anchored to the rehearsal stores' hashes) uses its own synthetic manifest and
 approves nothing.

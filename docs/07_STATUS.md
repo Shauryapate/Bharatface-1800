@@ -62,6 +62,7 @@ Updated 2026-11-14 (phases 1–4 complete; phase 6 built and run, **waiting for 
 | Synthetic evidence: every study finds planted effects and rejects absent ones; 441 Python (34 new) tests pass natively, 427 + 14 skipped in Docker, 95 % coverage; privacy guard 0 findings (denylist active); **no file in the private folder changed** | `PHASE_07_CORE_STUDIES.md` §6 |
 | Phase 9.0 (RQ6) plan frozen 2026-11-18 (A108): SFace + SCRFD primary, ArcFace secondary and phase-10 reference; amended and re-frozen 2026-11-19 at `b42dc7c6…` (A110, embeddings input only) | `PHASE_09_RQ6.md`, `plan_rq6.yaml` |
 | Phase 9.1 (RQ6) code built and tested on **synthetic data only**: `fusion/` package, calibration metrics, `fusion embed` (R0), `fusion fit` (R1), `study rq6`; training-only inputs and store checks added 2026-11-19 (A110); no real-data step run (R0–R3 each need owner approval) | `PHASE_09_RQ6.md` §13, §14 |
+| R1 container lifecycle changed to create, then start (W-B, 2026-11-22; A122 drafted for the owner's approval): run label, removal of this run's own never-started container by ID (never `-f`), bounded late-create watch; synthetic Docker rehearsal passed for every case it could exercise, four cases unverified (listed); full suite 1,529 passed; still no real-data step run | `PHASE_09_RQ6.md` §14.11, `04_DECISIONS.md` A122 |
 
 ## In progress
 

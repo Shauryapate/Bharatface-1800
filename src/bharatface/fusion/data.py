@@ -24,13 +24,18 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from .. import benchmark
-from ..metrics import identification as ident
 from ..metrics.verification import VerificationData
 from ..store import embeddings as store
 from ..studies import common
 from ..studies.cross_quality import common_identities
 
-MISS = float(ident.MISS_SCORE)
+# A genuine attempt with no comparison (probe not acquired, or person not
+# enrolled): -inf, as plan_rq6.yaml requires ("acquisition / enrolment failures
+# enter as genuine -inf"). It stays an end-to-end failure at every threshold, and
+# every comparison-level consumer (fitting, Q, Cllr, the comparison counts) drops
+# it through np.isfinite. Not identification.MISS_SCORE (-2.0, finite): phase 7
+# keeps that value; here a finite sentinel would pass np.isfinite and be scored.
+MISS = float("-inf")
 
 
 def complete_features(feats: pa.Table, names: Sequence[str]) -> dict[str, np.ndarray]:

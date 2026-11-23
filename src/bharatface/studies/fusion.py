@@ -129,6 +129,12 @@ def feature_names() -> tuple[str, ...]:
 # --------------------------------------------------------------------- training
 
 
+def _two_classes(y: np.ndarray) -> bool:
+    """True when the labels hold genuine and impostor rows: a PAV map needs both."""
+    y = np.asarray(y, bool)
+    return bool(y.any() and (~y).any())
+
+
 class Trainer:
     """Fits on internal comparisons of fold unions of one training P1 list."""
 
@@ -221,6 +227,15 @@ class Trainer:
         usable = [f for f in folds if self.usable(f)]
         if len(usable) < MIN_USABLE[len(folds)]:
             raise fm.Refused(f"{len(usable)} usable folds of {len(folds)}", fm.DEGENERACY)
+        # What does not depend on lambda - C1 and the standardiser of each fitting
+        # set - is checked first: its refusal refuses the selection with its own
+        # reason and kind ("a refused C1 refuses F1 on the same S with the same
+        # reason", plan_rq6.yaml), never as the generic numerical failure below.
+        for f in usable:
+            train = tuple(x for x in folds if x != f)
+            self.c1(train)
+            if self.rows(train)["error"] is not None:
+                raise self.rows(train)["error"]
         table: dict[str, Any] = {}
         means: dict[float, float] = {}
         for lam in self.cfg.lambdas:
@@ -291,7 +306,7 @@ class Trainer:
                 f1_k = self.fit(t_k, lam_k)
             except fm.Refused as e:
                 self._refused(f"outer {k}", e)
-                outer[str(k)] = {"status": "refused", "reason": e.reason}
+                outer[str(k)] = {"status": "refused", "reason": e.reason, "kind": e.kind}
                 continue
             z_k, y_k = self.comparison_scores(f1_k, self.held(k))
             oof[k] = (z_k, y_k)
@@ -309,10 +324,11 @@ class Trainer:
                 inner.append(self.comparison_scores(f1_kj, self.held(j)))
                 inner_info[str(j)] = {"lambda": lam_kj, "f1": f1_kj.as_dict()}
             entry = {"status": "fitted", "lambda": lam_k, "f1": f1_k.as_dict(), "inner": inner_info}
-            if len(inner) >= cfg.min_inner_for_q:
-                q_k = cal.PavMap.fit(
-                    np.concatenate([z for z, _ in inner]), np.concatenate([y for _, y in inner])
-                )
+            inner_y = np.concatenate([y for _, y in inner]) if inner else np.zeros(0, bool)
+            # Q_k needs both classes: usable folds whose genuine attempts are all
+            # misses can pool none, and then Q_k is not estimable (no loss_k).
+            if len(inner) >= cfg.min_inner_for_q and _two_classes(inner_y):
+                q_k = cal.PavMap.fit(np.concatenate([z for z, _ in inner]), inner_y)
                 floor = cal.CllrMin(z_k, y_k).value()
                 for eps in cfg.epsilons:
                     loss = cal.cllr(q_k.llr(z_k, eps), y_k) - floor
@@ -331,9 +347,10 @@ class Trainer:
             if progress:
                 progress(f"fold {k}: done")
         calib: dict[str, Any] = {"folds_used": sorted(oof)}
-        if len(oof) >= cfg.min_outer:
-            z = np.concatenate([oof[k][0] for k in sorted(oof)])
-            y = np.concatenate([oof[k][1] for k in sorted(oof)])
+        z = np.concatenate([oof[k][0] for k in sorted(oof)]) if oof else np.zeros(0)
+        y = np.concatenate([oof[k][1] for k in sorted(oof)]) if oof else np.zeros(0, bool)
+        # Q likewise: without both classes in the pooled oof scores, Q is not estimable.
+        if len(oof) >= cfg.min_outer and _two_classes(y):
             q = cal.PavMap.fit(z, y)
             calib.update(
                 {"status": "fitted", "q": q.as_dict(), "q_range": [float(z.min()), float(z.max())]}

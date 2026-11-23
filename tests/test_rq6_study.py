@@ -27,7 +27,9 @@ from conftest_rq6 import (
 from bharatface.data.hashing import file_digest
 from bharatface.fusion import data as fd
 from bharatface.fusion import embed as fe
+from bharatface.fusion import model as fm
 from bharatface.fusion import thinning
+from bharatface.metrics import bootstrap
 from bharatface.metrics import calibration as cal
 from bharatface.privacy import export, forget
 from bharatface.protocols import build as protocols
@@ -194,6 +196,45 @@ def test_run_refuses_train_and_test(lab):
     for split in ("train", "test"):
         with pytest.raises((common.StudyError, protocols.ProtocolError, ValueError)):
             rq6.run(lab["root"], split, require_appendix=False)
+
+
+@pytest.mark.parametrize(
+    ("pinned", "message"),
+    [
+        (("features",), "refusing to run: clean exclusion list hash differs from the plan"),
+        (("exclusion",), "refusing to run: features-val hash differs from the plan"),
+        (("features", "exclusion"), None),
+    ],
+    ids=["features", "exclusion", "both"],
+)
+def test_run_input_check_names_each_mismatch_and_passes_when_pinned(
+    lab, monkeypatch, pinned, message
+):
+    root = lab["root"]
+    # A deep copy: load() is cached, so a shallow one would change the frozen plan.
+    plan = copy.deepcopy(plan_rq6.load())
+    inputs = plan["rq6"]["inputs"]
+    if "features" in pinned:
+        inputs["features"]["tables"]["features-val"] = qf.load(root, "val")[1]["sha256"]
+    if "exclusion" in pinned:
+        _, meta = common.load_list(root, "val", "clean", require_final=True)
+        inputs["exclusions"]["clean"] = meta["exclusions"]["sha256"]
+    monkeypatch.setattr(plan_rq6, "load", lambda: plan)
+    # The changed reference stops a run that passes the check before it scores anything.
+    with pytest.raises(common.StudyError) as e:
+        rq6.run(
+            root,
+            lists=["clean"],
+            replicates=REPS,
+            require_appendix=False,
+            reference=(lab["reference"][0], "0" * 64),
+            config=SMALL,
+        )
+    if message is None:
+        assert "pinned hash" in str(e.value)
+        assert "refusing" not in str(e.value)
+    else:
+        assert str(e.value) == message
 
 
 def _approved(lab, monkeypatch, tamper=None, plan_bootstrap=True):
@@ -1586,3 +1627,1038 @@ def test_every_model_selection_in_training_uses_the_planned_fold_sets(iso_p1, mo
         for j in t_k:
             expected[tuple(f for f in t_k if f != j)] += 1
     assert Counter(calls) == expected
+
+
+# ======================================================================= §10 gaps A1-A5
+# Planted worlds, the genuine-failure minimum's boundaries, representations, the
+# gap's branches and the study-side input-hash refusal - generated data only.
+
+DECIDE = ("clean", "clean-sface")
+
+
+def _planted(tmp_path_factory, name: str, *, separated: bool = False, **world):
+    """A planted world (the lab's sizes and seed, one knob changed), fitted and run.
+
+    Everything happens here, inside two patch contexts that are undone before this
+    returns: the world's noise constants (separated only) and R0's two seams (the
+    weights check and the model loader). No patch outlives the fixture, so the
+    other tests of this module see exactly what they saw before.
+    """
+    import conftest_quality
+
+    root = tmp_path_factory.mktemp(f"rq6-planted-{name}")
+    with pytest.MonkeyPatch.context() as planted:
+        if separated:  # every image of a person gets that person's identity vector
+            planted.setattr(conftest_quality, "GOOD", 0.0)
+            planted.setattr(conftest_quality, "BAD", 0.0)
+        w = make_quality_world(root, train=80, val=40, punches=10, seed=5, **world)
+    with pytest.MonkeyPatch.context() as seams:
+        build_quality_lists(root, w)
+        _features(root, w)
+        build_train_stores(root, w, TCFG, seams)
+        fitted = rq6.fit(root, replicates=REPS, require_input_hashes=False, config=SMALL)
+        _, metrics = rq6.run(
+            root,
+            replicates=REPS,
+            require_appendix=False,
+            require_input_hashes=False,
+            reference=_reference(root),
+            config=SMALL,
+        )
+    return {"root": root, "fitted": fitted, "metrics": metrics}
+
+
+@pytest.fixture(scope="module")
+def no_signal(tmp_path_factory):
+    # hard punches at random, independent of the dark (flagged) ones: quality is no cue
+    return _planted(tmp_path_factory, "no-signal", p_hard=0.0, base=0.3)
+
+
+@pytest.fixture(scope="module")
+def miscalibrated(tmp_path_factory):
+    # validation holds far more hard punches than training: Q no longer fits
+    return _planted(tmp_path_factory, "miscalibrated", val_base=0.5)
+
+
+@pytest.fixture(scope="module")
+def separated(tmp_path_factory):
+    return _planted(tmp_path_factory, "separated", separated=True)
+
+
+# --------------------------------------------------------------------- A1 planted worlds
+
+
+def test_a1_a_planted_quality_effect_gives_h6a_supported_through_run(lab):
+    """The lab world plants quality-dependent failures (dark punches are the hard
+    ones). §10 asks for H6a here; H6b and the overall verdict are not asserted."""
+    m = lab["metrics"]
+    for v in DECIDE:
+        r = m["results"][v]["sface@scrfd"]
+        assert r["genuine_failure_minimum"]["P1"]["met"] and not r["flags"]
+        assert r["H6a"]["verdict"] == common.SUPPORTED
+        assert r["H6a"]["D"]["ci95"]["high"] < 0  # the whole interval of D is below 0
+    assert m["verdict"]["by_list"].keys() >= set(DECIDE)
+
+
+def test_a1_no_signal_is_never_supported_through_run(no_signal):
+    """Quality is no cue: H6a is not supported or inconclusive, decided by its own
+    interval (the genuine-failure minimum is met, nothing is flagged)."""
+    m = no_signal["metrics"]
+    for v in DECIDE:
+        r = m["results"][v]["sface@scrfd"]
+        assert r["genuine_failure_minimum"]["P1"]["met"] and not r["flags"]
+        assert r["H6a"]["verdict"] in (common.NOT_SUPPORTED, common.INCONCLUSIVE)
+        assert "reason" not in r["H6a"]  # not the gate, not a refusal
+        assert r["H6a"]["D"]["ci95"]["high"] >= 0  # never entirely below 0
+    assert m["verdict"]["verdict"] != common.SUPPORTED
+
+
+def test_a1_miscalibration_makes_h6b_not_supported_through_run(miscalibrated):
+    m = miscalibrated["metrics"]
+    for v in DECIDE:
+        h6b = m["results"][v]["sface@scrfd"]["H6b"]
+        assert h6b["delta"] is not None
+        assert h6b["verdict"] == common.NOT_SUPPORTED
+        assert h6b[f"cllr_cal@{rq6._key(1e-4)}"]["ci95"]["low"] > h6b["delta"]
+    assert m["verdict"]["verdict"] == common.NOT_SUPPORTED
+
+
+def test_a1_separated_data_is_refused_and_inconclusive_through_run(separated):
+    for key, model in separated["fitted"]["models"].items():
+        assert model["final"] == "refused", key
+        assert all(d is None for d in model["delta"].values()), key
+    m = separated["metrics"]
+    for v in DECIDE:
+        r = m["results"][v]["sface@scrfd"]
+        assert "F1_final refused" in r["flags"]
+        assert r["H6a"]["verdict"] == common.INCONCLUSIVE
+        assert "F1_final refused" in r["H6a"]["reason"]
+        assert r["H6b"]["verdict"] == common.INCONCLUSIVE
+    assert m["verdict"]["verdict"] == common.INCONCLUSIVE
+
+
+# --------------------------------------------------------------------- evaluate_list helpers
+
+
+def _list_inputs(lab, variant: str = "clean", pipe: str = "sface@scrfd"):
+    root = lab["root"]
+    plan = plan_rq6.load()
+    tables, _ = common.load_list(root, "val", variant, require_final=True)
+    st = common.open_stores(root, [pipe])[pipe]
+    payload = rq6.load_model(root, pipe, variant, plan, None)
+    feats, _ = qf.load(root, "val")
+    xmap = fd.complete_features(feats, rq6.feature_names())
+    return plan, tables, st, payload, xmap
+
+
+def _evaluate(lab, **config):
+    """evaluate_list on the lab's clean list; ``config`` overrides SMALL (a key set
+    to None falls back to the plan's own value)."""
+    plan, tables, st, payload, xmap = _list_inputs(lab)
+    merged = {k: v for k, v in {**SMALL, **config}.items() if v is not None}
+    cfg = rq6.Config.from_plan(plan, **merged)
+    return rq6.evaluate_list(tables, st, payload, xmap, cfg, replicates=REPS, seed=7)
+
+
+# --------------------------------------------------------------------- A2 failure minimum
+
+
+@pytest.fixture(scope="module")
+def val_inputs(lab):
+    """evaluate_list's inputs on the lab's clean list, built once per pipeline:
+    ``{pipeline: (tables, st, payload, xmap)}``."""
+    root = lab["root"]
+    tables, _ = common.load_list(root, "val", "clean", require_final=True)
+    stores = common.open_stores(root, PIPES)
+    xmap = fd.complete_features(qf.load(root, "val")[0], rq6.feature_names())
+    plan = plan_rq6.load()
+    return {
+        p: (tables, stores[p], rq6.load_model(root, p, "clean", plan, None), xmap) for p in PIPES
+    }
+
+
+def _minimum_cfg() -> rq6.Config:
+    """SMALL without its two minimum keys: the plan's own 20 and 10 apply."""
+    keep = {k: v for k, v in SMALL.items() if k not in ("min_failures", "min_failing_people")}
+    return rq6.Config.from_plan(plan_rq6.load(), **keep)
+
+
+@pytest.fixture(scope="module")
+def h6b_at_real_counts(val_inputs):
+    r = rq6.evaluate_list(*val_inputs["sface@scrfd"], _minimum_cfg(), replicates=REPS, seed=7)
+    return rq6._clean(r["H6b"])
+
+
+MINIMUM_NOT_MET = rq6.NOT_APPLICABLE + ": genuine-failure minimum not met"
+
+
+@pytest.mark.parametrize(
+    "p1, p2",
+    [
+        ((19, 10), (20, 10)),
+        ((20, 9), (20, 10)),
+        ((20, 10), (20, 10)),
+        ((20, 10), (19, 10)),
+        ((20, 10), (20, 9)),
+    ],
+    ids=["p1-19-failures", "p1-9-people", "both-met", "p2-19-failures", "p2-9-people"],
+)
+def test_failure_minimum_boundaries_and_p1_p2_separation(
+    val_inputs, h6b_at_real_counts, monkeypatch, p1, p2
+):
+    """Only the counts are scripted (P1 first, then P2); the rule, H6a and the gap
+    are the real code."""
+    cfg = _minimum_cfg()
+    assert (cfg.min_failures, cfg.min_failing_people) == (20, 10)
+    script, calls = [p1, p2], []
+
+    def scripted(*args):
+        calls.append(args)
+        return script.pop(0)
+
+    monkeypatch.setattr(fd, "failures", scripted)
+    r = rq6.evaluate_list(*val_inputs["sface@scrfd"], cfg, replicates=REPS, seed=7)
+    assert len(calls) == 2 and not script
+    assert r["flags"] == []  # otherwise the flags, not the minimum, would decide H6a
+    u7, h6a, gap = r["genuine_failure_minimum"], r["H6a"], r["gap"]
+    for name, (n, k) in (("P1", p1), ("P2", p2)):
+        assert u7[name]["failures"] == n
+        assert u7[name]["failing_people"] == (k if k >= 10 else "<10")
+        assert u7[name]["met"] is (n >= 20 and k >= 10), name
+    if u7["P1"]["met"]:  # H6a never reads the P2 count
+        assert "reason" not in h6a
+        assert h6a["verdict"] == rq6._below_zero(h6a["D"])
+    else:
+        assert h6a["verdict"] == common.INCONCLUSIVE
+        assert h6a["reason"] == "genuine-failure minimum not met"
+    if u7["P1"]["met"] and u7["P2"]["met"]:
+        assert gap.get("status") != MINIMUM_NOT_MET
+    else:  # the gap needs each count on its own
+        assert gap["applicable"] is False and gap["status"] == MINIMUM_NOT_MET
+        assert "L" not in gap and "R_descriptive" not in gap
+    assert rq6._clean(r["H6b"]) == h6b_at_real_counts  # H6b is exempt
+
+
+def test_failure_minimum_is_counted_on_b0_scores(val_inputs, monkeypatch):
+    tables, st, payload, xmap = val_inputs["sface@scrfd"]
+    cfg = rq6.Config.from_plan(plan_rq6.load(), **SMALL)
+    real, calls = fd.failures, []
+
+    def spy(*args):
+        calls.append(args)
+        return real(*args)
+
+    monkeypatch.setattr(fd, "failures", spy)
+    r = rq6.evaluate_list(tables, st, payload, xmap, cfg, replicates=REPS, seed=7)
+    monkeypatch.undo()
+    # B0 rebuilt here: plain cosines on M, before any fitted model is applied.
+    _, _, m, tm = fd.population_m(tables, xmap)
+    p1 = fd.P1(tm["P1"], st, m, xmap)
+    it = p1.internal(np.ones(p1.n, bool))
+    p2 = fd.P2(tm["P2"], st, m, xmap)
+    expected = {
+        "P1": (it.gen_s, p1.group[it.gen_rows], it.imp_s),
+        "P2": (p2.gen_s, p2.gen_group, p2.imp_s),
+    }
+    assert len(calls) == len(expected)
+    for (name, arrays), (*seen, fmr) in zip(expected.items(), calls, strict=True):
+        for a, b in zip(arrays, seen, strict=True):
+            assert np.array_equal(a, b), name
+        assert fmr == cfg.fmr, name
+        n, k = real(*arrays, cfg.fmr)
+        assert n > 0, name  # not vacuous
+        u7 = r["genuine_failure_minimum"][name]
+        assert (u7["failures"], u7["failing_people"]) == (n, common.people(k)), name
+    # Without a fitted F1 the counts are the same: they never depend on it.
+    refused = copy.deepcopy(payload)
+    refused["final"]["status"] = "refused"
+    r2 = rq6.evaluate_list(tables, st, refused, xmap, cfg, replicates=REPS, seed=7)
+    assert "F1_final refused" in r2["flags"] and "F1_final refused" not in r["flags"]
+    assert r2["genuine_failure_minimum"] == r["genuine_failure_minimum"]
+
+
+# --------------------------------------------------------------------- A3 representations
+
+
+def test_a3_float32_merges_are_counted_and_the_calibration_path_is_never_cast(lab, monkeypatch):
+    seen: list[tuple[str, np.dtype]] = []
+    floors: list[np.ndarray] = []
+    init, cllr, llr = cal.CllrMin.__init__, cal.cllr, cal.PavMap.llr
+
+    def spy_init(self, scores, is_gen):
+        arr = np.asarray(scores)
+        seen.append(("CllrMin", arr.dtype))
+        floors.append(arr.copy())
+        init(self, scores, is_gen)
+
+    def spy_cllr(scores, is_gen, weights=None):
+        seen.append(("cllr", np.asarray(scores).dtype))
+        return cllr(scores, is_gen, weights)
+
+    def spy_llr(self, scores, eps):
+        seen.append(("PavMap.llr", np.asarray(scores).dtype))
+        return llr(self, scores, eps)
+
+    monkeypatch.setattr(cal.CllrMin, "__init__", spy_init)
+    monkeypatch.setattr(cal, "cllr", spy_cllr)
+    monkeypatch.setattr(cal.PavMap, "llr", spy_llr)
+    r = _evaluate(lab)
+    assert {name for name, _ in seen} == {"CllrMin", "cllr", "PavMap.llr"}
+    assert all(dtype == np.float64 for _, dtype in seen), sorted(set(seen))
+    z = floors[0]  # the first floor is H6b's, on the F1 scores of P1
+    merges = len(np.unique(z)) - len(np.unique(z.astype(np.float32)))
+    assert r["float32_merges"] == merges
+    assert merges > 0  # the planted world does merge, so the count is not vacuous
+    # the calibration path keeps the scores float32 would merge apart
+    kept = cal.CllrMin.__new__(cal.CllrMin)
+    init(kept, z, np.r_[np.ones(len(z) // 2, bool), np.zeros(len(z) - len(z) // 2, bool)])
+    assert kept.n_groups == len(np.unique(z)) > len(np.unique(z.astype(np.float32)))
+
+
+def test_a3_scores_closer_than_float32_stay_distinct_in_calibration():
+    s = np.array([0.5, 0.5 + 1e-10, 0.75, 0.75 + 1e-10])
+    y = np.array([False, True, False, True])  # inside each pair the genuine score is higher
+    assert len(np.unique(s.astype(np.float32))) == 2  # float32 would merge each pair
+    assert cal.CllrMin(s, y).n_groups == 4
+    assert cal.CllrMin(s, y).value() < cal.CllrMin(s.astype(np.float32), y).value()
+    q = cal.PavMap.fit(s, y)
+    assert q.starts.dtype == np.float64 and q.llr(s, 1e-4).dtype == np.float64
+
+
+SHIFT = 2.0**16  # float32 resolves only 2**-7 there, float64 about 1.5e-11
+
+
+def _float32_exact(a: np.ndarray) -> bool:
+    return bool(np.array_equal(a, a.astype(np.float32).astype(np.float64)))
+
+
+def _lost_to_float32(a: np.ndarray) -> int:
+    return len(np.unique(a)) - len(np.unique(a.astype(np.float32)))
+
+
+def _must_merge(a: np.ndarray) -> bool:
+    """More distinct values than float32 has between min and max (near SHIFT)."""
+    return len(np.unique(a)) > (a.max() - a.min()) * 2**7 + 1
+
+
+def _record_cllr_min(monkeypatch) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Every (scores, labels) handed to cal.CllrMin, as the caller passed them."""
+    seen: list[tuple[np.ndarray, np.ndarray]] = []
+
+    class Recording(cal.CllrMin):
+        def __init__(self, scores, is_gen):
+            seen.append((np.asarray(scores), np.asarray(is_gen)))  # before any cast inside
+            super().__init__(scores, is_gen)
+
+    monkeypatch.setattr(cal, "CllrMin", Recording)
+    return seen
+
+
+@pytest.mark.parametrize("pipe", PIPES)
+def test_float32_merges_are_counted_and_the_calibration_path_is_never_cast(
+    lab, val_inputs, monkeypatch, pipe
+):
+    tables, st, payload, xmap = val_inputs[pipe]
+    baseline = lab["metrics"]["results"]["clean"][pipe]["H6b"]["cllr_min"]
+    assert baseline is not None  # Q was fitted, so the calibration path runs
+    # The same fitted models with both intercepts moved to 2**16: the order of the
+    # scores is unchanged, and float32 can no longer hold them all apart.
+    shifted = copy.deepcopy(payload)
+    shifted["final"]["f1"]["b0"] += SHIFT
+    shifted["final"]["c1"]["a"] += SHIFT
+    original = cal.CllrMin
+    seen = _record_cllr_min(monkeypatch)
+    cfg = rq6.Config.from_plan(plan_rq6.load(), **SMALL)
+    r = rq6.evaluate_list(tables, st, shifted, xmap, cfg, replicates=REPS, seed=7)
+    monkeypatch.undo()
+    assert len(seen) == 3  # the floors of F1 on P1, F1 on P2 and C1 on P1, in that order
+    (z, y), _, (s_all, _) = seen
+
+    # float32 merges counted: the F1 scores the verification cast makes equal
+    assert _must_merge(z)
+    assert r["float32_merges"] == _lost_to_float32(z) > 0
+
+    # calibration path never cast: float64 in, finer than float32, ties only when equal
+    assert all(scores.dtype == np.float64 for scores, _ in seen)
+    assert not _float32_exact(z)
+    assert original(z.astype(np.float32), y).n_groups < original(z, y).n_groups
+    assert r["H6b"]["cllr_min"] == pytest.approx(baseline, abs=1e-6)
+
+    # the cosines enter as float32 promoted exactly; C1's scores lose to the cast too
+    assert _float32_exact(s_all)
+    c1_llr = fm.C1.from_dict(shifted["final"]["c1"]).llr(s_all)
+    assert _must_merge(c1_llr)
+    lost = r["descriptive"]["c1_invariance"]["distinct_scores_lost_to_float32"]
+    assert lost == _lost_to_float32(c1_llr) > 0
+
+
+def test_training_calibration_path_is_float64_and_never_cast(iso_p1, monkeypatch):
+    p1, keep, _ = iso_p1
+    fits: list[np.ndarray] = []
+    fit = cal.PavMap.fit
+
+    def recording_fit(cls, scores, is_gen):
+        fits.append(np.asarray(scores))
+        return fit(scores, is_gen)
+
+    monkeypatch.setattr(cal.PavMap, "fit", classmethod(recording_fit))
+    seen = _record_cllr_min(monkeypatch)
+    out = rq6.Trainer(p1, keep, ISO_CFG).train()
+    floors = [scores for scores, _ in seen]
+    with_q_k = [k for k, o in out["outer"].items() if "q_k_blocks" in o]
+    c1_losses = out["calibration"]["c1_loss_k"]
+    assert with_q_k and c1_losses and out["calibration"]["status"] == "fitted"  # not vacuous
+
+    assert all(a.dtype == np.float64 for a in fits + floors)
+    # Q_k of every fold, then Q: fitted on F1 scores that float32 could not hold
+    assert len(fits) == len(with_q_k) + 1
+    assert not any(_float32_exact(a) for a in fits)
+    # the floors: F1's held-out scores (never cast) and C1's cosines (float32, promoted)
+    assert sum(not _float32_exact(a) for a in floors) == len(with_q_k)
+    assert sum(_float32_exact(a) for a in floors) == len(c1_losses)
+
+
+# --------------------------------------------------------------------- A4 gap
+
+
+ARCFACE = "arcface_r50@scrfd"  # the pipeline phase10_inputs reads
+
+
+def _fake_rates(*pairs):
+    """Stands in for common.rate: ``(point, replicates)`` pairs handed out in
+    evaluate_list's call order - B0 on P1, B0 on P2, F1 on P1, F1 on P2."""
+    queue = [(point, np.asarray(reps, np.float64)) for point, reps in pairs]
+    assert all(reps.shape == (REPS,) for _, reps in queue)
+
+    def fake(*args):
+        fake.calls += 1
+        return queue.pop(0)
+
+    fake.calls = 0
+    return fake
+
+
+def _flat(point: float):
+    return point, np.full(REPS, point)
+
+
+def _spread(point: float, half_width: float):
+    return point, point + np.linspace(-half_width, half_width, REPS)
+
+
+def _gap_cfg() -> rq6.Config:
+    """Both failure minimums always met: only the G_B0 interval decides the gap."""
+    return rq6.Config.from_plan(
+        plan_rq6.load(), **{**SMALL, "min_failures": 0, "min_failing_people": 0}
+    )
+
+
+@pytest.mark.parametrize(
+    "f1_p1, l_point, r_point, condition_2",
+    [(0.27, 0.05, 0.25, "met"), (0.17, -0.05, 0.75, "not established")],
+    ids=["less_than_half", "more_than_half"],
+)
+def test_gap_interval_above_zero_computes_l_and_r(
+    val_inputs, monkeypatch, f1_p1, l_point, r_point, condition_2
+):
+    """Only the four rates are scripted; the gap arithmetic is the real code."""
+    point, reps = _spread(0.30, 0.01)
+    reps[0] = np.nan  # an undefined replicate
+    reps[1] = 0.10  # a replicate with G_B0 == 0: counted, gives no R
+    b0_p1, b0_p2 = (point, reps), _flat(0.10)
+    f1 = _spread(f1_p1, 0.005), _flat(0.12)
+    fake = _fake_rates(b0_p1, b0_p2, *f1)
+    monkeypatch.setattr(common, "rate", fake)
+    r = rq6.evaluate_list(*val_inputs[ARCFACE], _gap_cfg(), replicates=REPS, seed=0)
+    assert fake.calls == 4
+    gap = r["gap"]
+    assert gap["applicable"] is True and "status" not in gap
+    assert gap["G_B0"]["value"] == pytest.approx(0.2) and gap["G_B0"]["ci95"]["low"] > 0
+    g_b0, g_f1 = b0_p1[1] - b0_p2[1], f1[0][1] - f1[1][1]
+    ci = bootstrap.interval(g_f1 - 0.5 * g_b0)
+    assert gap["L"]["value"] == pytest.approx(l_point, abs=1e-6)
+    assert gap["L"]["ci95"] == {
+        "low": round(ci["low"], 6),
+        "high": round(ci["high"], 6),
+        "replicates": REPS - 1,
+    }
+    rd = gap["R_descriptive"]
+    assert rd["value"] == pytest.approx(r_point, abs=1e-5)
+    assert rd["replicates_without_R"] == 2 and rd["ci95"]["replicates"] == REPS - 2
+    assert (gap["L"]["value"] > 0) == (rd["value"] < 0.5)  # L > 0 iff under half recovered
+    assert gap["transfer_flag"] is True  # dP2 is +0.02 in every replicate
+    plan = plan_rq6.load()
+    results = {v: {ARCFACE: {"gap": gap}} for v in plan["rq6"]["lists"]["decide"]}
+    p10 = rq6.phase10_inputs(plan, results)
+    assert p10["model"] == ARCFACE
+    assert (p10["condition_1"], p10["condition_2"]) == ("met", condition_2)
+
+
+@pytest.mark.parametrize(
+    "b0_p1, why",
+    [(_spread(0.10, 0.05), ""), (_spread(0.02, 0.01), ": cross-quality matching is not harder")],
+    ids=["includes_zero", "below_zero"],
+)
+def test_gap_interval_including_or_below_zero_is_not_applicable(
+    val_inputs, monkeypatch, b0_p1, why
+):
+    fake = _fake_rates(b0_p1, _flat(0.10), _flat(0.10), _flat(0.10))
+    monkeypatch.setattr(common, "rate", fake)
+    r = rq6.evaluate_list(*val_inputs[ARCFACE], _gap_cfg(), replicates=REPS, seed=0)
+    assert fake.calls == 4
+    u7, gap = r["genuine_failure_minimum"], r["gap"]
+    assert u7["P1"]["met"] and u7["P2"]["met"]  # so it is the interval that decides
+    ci = gap["G_B0"]["ci95"]
+    assert ci["high"] < 0 if why else ci["low"] < 0 < ci["high"]
+    assert gap["applicable"] is False and gap["status"] == rq6.NOT_APPLICABLE + why
+    assert "L" not in gap and "R_descriptive" not in gap
+    assert {"G_B0", "G_F1", "dP1", "dP2"} <= set(gap)
+    assert gap["transfer_flag"] is False  # dP2 is 0 in every replicate
+
+
+# --------------------------------------------------------------------- A5 study-side input hashes
+
+
+def test_a5_the_study_refuses_inputs_whose_hash_differs_from_the_plan(lab, monkeypatch):
+    """require_input_hashes (the default, as the CLI runs it): the synthetic world's
+    features and exclusion lists are not the plan's, so run() refuses before it loads
+    a model or writes a run. It refuses on the first list with a problem; the clean
+    list carries both pins (raw has no exclusion list)."""
+    runs = lab["root"] / common.RUNS_DIR
+    before = sorted(p.name for p in runs.iterdir())
+
+    def no_model(*a, **k):
+        raise AssertionError("a model was loaded before the input check")
+
+    monkeypatch.setattr(rq6, "load_model", no_model)
+    for lists, problems in (
+        (None, ["features-val hash differs from the plan"]),  # raw first: features only
+        (
+            ["clean"],
+            [
+                "features-val hash differs from the plan",
+                "clean exclusion list hash differs from the plan",
+            ],
+        ),
+    ):
+        with pytest.raises(common.StudyError) as e:
+            rq6.run(
+                lab["root"],
+                lists=lists,
+                replicates=REPS,
+                require_appendix=False,
+                reference=lab["reference"],
+                config=SMALL,
+            )
+        assert str(e.value) == "refusing to run: " + "; ".join(problems)
+    assert sorted(p.name for p in runs.iterdir()) == before
+
+
+# ======================================================================= B2: misses (-inf)
+
+
+class _HiddenStore:
+    """A store with some images missing (R0 never embedded them: no crop). Only the
+    lookup changes; nothing on disk does."""
+
+    def __init__(self, st, hidden):
+        self._st, self._hidden, self.vectors = st, set(hidden), st.vectors
+
+    def positions(self) -> dict[str, int]:
+        return {k: v for k, v in self._st.positions().items() if k not in self._hidden}
+
+
+def _misses_of(tables, xmap):
+    """Two misses in population M: the registration of its first person (not
+    enrolled) and one probe of its second person (not acquired)."""
+    _, _, m, tm = fd.population_m(tables, xmap)
+    rows = tm["P1"].to_pylist()
+    reg = next(r["image_id"] for r in rows if r["side"] == "reference" and r["pid"] == m[0])
+    probe = next(r["image_id"] for r in rows if r["side"] == "probe" and r["pid"] == m[1])
+    return {reg, probe}
+
+
+def _recording_vds(monkeypatch) -> list:
+    """Every VerificationData built (end to end or comparison level), as built."""
+    built = []
+    original = fd.VerificationData
+
+    def recording(genuine, *args, **kwargs):
+        built.append(np.asarray(genuine, np.float64))
+        return original(genuine, *args, **kwargs)
+
+    monkeypatch.setattr(fd, "VerificationData", recording)
+    return built
+
+
+def test_b2_misses_fail_end_to_end_and_stay_out_of_every_comparison_level_quantity(
+    lab, monkeypatch
+):
+    plan, tables, st, payload, xmap = _list_inputs(lab)
+    hidden = _HiddenStore(st, _misses_of(tables, xmap))
+    _, _, m, tm = fd.population_m(tables, xmap)
+    p1 = fd.P1(tm["P1"], hidden, m, xmap)
+    it = p1.internal(np.ones(p1.n, bool))
+    n_miss = int(np.isneginf(it.gen_s).sum())
+    n_gen = len(it.gen_s)
+    assert n_miss >= 2  # all of the first person's attempts, and the probe
+    # the hidden probe is a punch, so it is a P2 photo too: its P2 pairs are misses
+    p2 = fd.P2(tm["P2"], hidden, m, xmap)
+    p2_miss, p2_gen = int(np.isneginf(p2.gen_s).sum()), len(p2.gen_s)
+    assert p2_miss >= 1 and p2_gen not in (n_gen, n_gen - n_miss)
+    built = _recording_vds(monkeypatch)
+    floors = []
+    init = cal.CllrMin.__init__
+
+    def spy_init(self, scores, is_gen):
+        floors.append((np.asarray(scores), np.asarray(is_gen)))
+        init(self, scores, is_gen)
+
+    monkeypatch.setattr(cal.CllrMin, "__init__", spy_init)
+    cfg = rq6.Config.from_plan(plan, **SMALL)
+    r = rq6.evaluate_list(tables, hidden, payload, xmap, cfg, replicates=REPS, seed=7)
+    monkeypatch.undo()
+    assert payload["final"]["status"] == "fitted" and not r["flags"]
+    # end to end (B0, F1 and C1 on P1): exactly the misses are -inf, so they fail
+    e2e = [g for g in built if len(g) == n_gen]
+    assert len(e2e) == 3
+    for g in e2e:
+        assert int(np.isneginf(g).sum()) == n_miss and int(np.isfinite(g).sum()) == n_gen - n_miss
+    # comparison level (descriptive B0 and F1): the misses are dropped
+    comparison = [g for g in built if len(g) == n_gen - n_miss]
+    assert len(comparison) == 2 and all(np.isfinite(g).all() for g in comparison)
+    # end to end on P2 (B0 and F1): exactly its misses are -inf
+    p2_e2e = [g for g in built if len(g) == p2_gen]
+    assert len(p2_e2e) == 2
+    assert all(int(np.isneginf(g).sum()) == p2_miss for g in p2_e2e)
+    assert len(built) == len(e2e) + len(comparison) + len(p2_e2e)  # nothing unaccounted
+    # H6b and the C1 comparison: finite scores, genuine rows without the misses
+    h6b_z, h6b_y = floors[0]
+    assert np.isfinite(h6b_z).all() and int(h6b_y.sum()) == n_gen - n_miss
+    c1_s, c1_y = floors[-1]
+    assert np.isfinite(c1_s).all() and int(c1_y.sum()) == n_gen - n_miss
+    assert r["validation_quantiles"] and all(np.isfinite(q) for q in r["validation_quantiles"])
+    # the end-to-end FNMR of B0 counts every miss as a failure
+    assert r["H6a"]["fnmr_B0"]["value"] >= n_miss / n_gen - 1e-6
+
+
+@pytest.fixture(scope="module")
+def iso_missing(tmp_path_factory):
+    """The isolation world's training P1 with two misses in it (one person not
+    enrolled, one probe not acquired), for the training side."""
+    root = tmp_path_factory.mktemp("rq6-isolation-missing")
+    world = make_quality_world(root, train=60, val=8, test=2, punches=8, seed=5, base=0.08)
+    build_quality_lists(root, world)
+    qf.write(
+        root,
+        "train",
+        qf.compute(
+            root,
+            world["catalog"],
+            world["research"],
+            world["splits"],
+            qf.read_detections(root),
+            "train",
+        ),
+    )
+    xmap = fd.complete_features(qf.load(root, "train")[0], rq6.feature_names())
+    tables, _ = common.load_list(root, "train", "raw", require_final=False)
+    st = common.open_stores(root, ["sface@scrfd"])["sface@scrfd"]
+    hidden = _HiddenStore(st, _misses_of(tables, xmap))
+    pids, t = fd.population_f(tables["P1"], xmap)
+    p1 = fd.P1(t, hidden, pids, xmap)
+    keep = thinning.keep_matrix(p1.acq_image, p1.col_pid)
+    return {
+        "p1": p1,
+        "keep": keep,
+        "tables": tables,
+        "store": hidden,
+        "full_store": st,
+        "xmap": xmap,
+    }
+
+
+def test_b2_training_fits_and_calibrates_on_comparisons_only(iso_missing, monkeypatch):
+    p1, keep = iso_missing["p1"], iso_missing["keep"]
+    it = p1.internal(np.ones(p1.n, bool))
+    n_miss = int(np.isneginf(it.gen_s).sum())
+    assert n_miss >= 2
+    tr = rq6.Trainer(p1, keep, ISO_CFG)
+    rows = tr.rows(rq6.FOLDS)  # a not-acquired probe once gave index -1 here
+    assert np.isfinite(rows["s"]).all() and (rows["probe"] >= 0).all()
+    assert int(rows["y"].sum()) == len(it.gen_s) - n_miss
+    seen = []
+    fit, init = cal.PavMap.fit, cal.CllrMin.__init__
+
+    def spy_fit(cls, scores, is_gen):
+        seen.append(np.asarray(scores))
+        return fit(scores, is_gen)
+
+    def spy_init(self, scores, is_gen):
+        seen.append(np.asarray(scores))
+        init(self, scores, is_gen)
+
+    monkeypatch.setattr(cal.PavMap, "fit", classmethod(spy_fit))
+    monkeypatch.setattr(cal.CllrMin, "__init__", spy_init)
+    out = tr.train()
+    monkeypatch.undo()
+    assert out["final"]["status"] == "fitted"
+    assert out["calibration"]["status"] == "fitted" and seen  # not vacuous
+    assert all(np.isfinite(a).all() for a in seen)  # Q_k, Q, Cllr_min: never a miss
+    for o in out["outer"].values():
+        if o.get("oof_quantiles"):
+            assert all(np.isfinite(q) for q in o["oof_quantiles"])
+
+
+def test_b2_the_precision_comparison_counts_leave_out_the_misses(iso_missing):
+    """End to end, every miss is a failure; at comparison level it is no comparison."""
+    tables, st, xmap = iso_missing["tables"], iso_missing["store"], iso_missing["xmap"]
+    _, _, m, tm = fd.population_m(tables, xmap)
+    it = fd.P1(tm["P1"], st, m, xmap).internal(np.ones(len(m), bool))
+    n_miss = int(np.isneginf(it.gen_s).sum())
+    cfg = rq6.Config.from_plan(plan_rq6.load(), **SMALL)
+    out = rq6.precision(tables, st, xmap, {}, cfg, replicates=REPS, seed=7)
+    c = out["counts"]
+    assert n_miss >= 2
+    assert c["P1_end_to_end"]["failures"] - c["P1_comparison"]["failures"] == n_miss
+    # P2: the hidden probe is a punch, so its P2 pairs are misses too - each one an
+    # end-to-end failure and no comparison, so the two counts differ by exactly them
+    p2_miss = int(np.isneginf(fd.P2(tm["P2"], st, m, xmap).gen_s).sum())
+    assert p2_miss >= 1
+    p2_e2e, p2_comp = c["P2_end_to_end"]["failures"], c["P2_comparison"]["failures"]
+    assert p2_e2e - p2_comp == p2_miss
+
+
+# ======================================================================= B1: refusal reasons
+
+
+def _refusing(reason: str, kind: str):
+    def refuse(*args, **kwargs):
+        raise fm.Refused(reason, kind)
+
+    return refuse
+
+
+def _assert_refused_as(out, reason: str, kind: str) -> None:
+    assert out["final"] == {"status": "refused", "reason": reason, "kind": kind}
+    refused = [o for o in out["outer"].values() if o["status"] == "refused"]
+    assert refused, out["outer"]
+    assert all((o["reason"], o["kind"]) == (reason, kind) for o in refused)
+    assert all((e["reason"], e["kind"]) == (reason, kind) for e in out["refusals"])
+    assert out["calibration"]["status"] == "Q not estimable"
+
+
+@pytest.mark.parametrize(
+    "reason, kind",
+    [
+        ("separation", fm.DEGENERACY),
+        ("only one class", fm.DEGENERACY),
+        ("constant score", fm.DEGENERACY),
+        ("non-positive C1 slope", fm.NUMERICAL),
+    ],
+)
+def test_b1_a_c1_refusal_keeps_its_reason_and_kind(iso_p1, monkeypatch, reason, kind):
+    """plan_rq6.yaml: a refused C1 refuses F1 on the same S with the same reason."""
+    p1, keep, _ = iso_p1
+    monkeypatch.setattr(rq6.fm, "fit_c1", _refusing(reason, kind))
+    _assert_refused_as(rq6.Trainer(p1, keep, ISO_CFG).train(), reason, kind)
+
+
+def test_b1_a_standardiser_degeneracy_keeps_its_reason_and_kind(iso_p1, monkeypatch):
+    p1, keep, _ = iso_p1
+    monkeypatch.setattr(rq6.fm, "standardiser", _refusing("no usable feature", fm.DEGENERACY))
+    _assert_refused_as(rq6.Trainer(p1, keep, ISO_CFG).train(), "no usable feature", fm.DEGENERACY)
+
+
+def test_b1_a_numerical_f1_failure_is_still_reported_as_numerical(iso_p1, monkeypatch):
+    """C1 fits; F1 fails for every lambda: the generic numerical refusal stands."""
+    p1, keep, _ = iso_p1
+    monkeypatch.setattr(rq6.fm, "fit_f1", _refusing("iteration cap", fm.NUMERICAL))
+    out = rq6.Trainer(p1, keep, ISO_CFG).train()
+    _assert_refused_as(out, "no lambda could be fitted on every usable fold", fm.NUMERICAL)
+
+
+def test_b1_separated_data_records_separation_in_the_frozen_models(separated):
+    """End to end, no patch: the real prechecks refuse C1 for separation."""
+    for p in PIPES:
+        for v in ("raw", "clean", "clean-sface"):
+            payload = json.loads(rq6.model_path(separated["root"], p, v).read_text())
+            assert payload["final"]["status"] == "refused"
+            assert (payload["final"]["reason"], payload["final"]["kind"]) == (
+                "separation",
+                fm.DEGENERACY,
+            ), (p, v)
+            for o in payload["outer"].values():
+                if o["status"] == "refused":
+                    assert (o["reason"], o["kind"]) == ("separation", fm.DEGENERACY), (p, v)
+
+
+# ======================================================================= B2 end to end (on disk)
+
+
+def _strict_json(text: str):
+    """JSON that holds no NaN or Infinity (Python's json would accept them)."""
+
+    def refuse(constant):
+        raise AssertionError(f"non-finite JSON constant {constant}")
+
+    return json.loads(text, parse_constant=refuse)
+
+
+def _drop_from_shared_store(root, pipeline: str, gone: set[str]) -> None:
+    """The validation (research-scope) store as written without ``gone``: those
+    images then have no vector, as for a crop that was never embedded."""
+    model, crops = pipeline.split("@")
+    directory = store.store_dir(root, model, crops)
+    st = store.open_store(directory)
+    rows = st.index.to_pylist()
+    keep = [k for k, r in enumerate(rows) if r["image_id"] not in gone]
+    assert len(keep) == len(rows) - len(gone)
+    meta = {k: st.meta[k] for k in ("model", "model_sha256", "crops", "scope")}
+    fresh = directory.with_name(directory.name + "-fresh")
+    store.write(
+        fresh,
+        pa.Table.from_pylist([rows[k] for k in keep], schema=store.INDEX_SCHEMA),
+        np.asarray(st.vectors)[keep],
+        meta,
+    )
+    shutil.rmtree(directory)
+    fresh.rename(directory)
+
+
+@pytest.fixture(scope="module")
+def missing_on_disk(lab, tmp_path_factory):
+    """A copy of the lab whose stores lack, on disk:
+    * training (R0) stores: one registration, recorded by R0 as 'no crop' (H1);
+    * validation stores: one registration and one punch of population M.
+    Then fit() writes the models, which run() reloads and evaluates."""
+    root = tmp_path_factory.mktemp("rq6-missing-on-disk") / "lab"
+    shutil.copytree(lab["root"], root)
+    shutil.rmtree(root / rq6.FUSION_DIR)  # refit from the changed stores
+    gone_train = _one_registration(root)
+    for pipeline in TCFG["pipelines"]:
+        _rewrite_store(
+            _store_dir(root, pipeline),
+            drop=lambda r: r["image_id"] == gone_train,
+            skipped={"no_crop": {"registration": 1}},
+        )
+    tables, _ = common.load_list(root, "val", "clean", require_final=True)
+    xmap = fd.complete_features(qf.load(root, "val")[0], rq6.feature_names())
+    gone_val = _misses_of(tables, xmap)
+    for pipeline in PIPES:
+        _drop_from_shared_store(root, pipeline, gone_val)
+    fitted = rq6.fit(root, replicates=REPS, require_input_hashes=False, config=SMALL)
+    name, metrics = rq6.run(
+        root,
+        replicates=REPS,
+        require_appendix=False,
+        require_input_hashes=False,
+        reference=_reference(root),
+        config=SMALL,
+    )
+    return {"root": root, "fitted": fitted, "name": name, "metrics": metrics}
+
+
+def test_b2_on_disk_models_are_valid_json_hash_and_reload(missing_on_disk):
+    root = missing_on_disk["root"]
+    plan = plan_rq6.load()
+    for p in PIPES:
+        for v in ("raw", "clean", "clean-sface"):
+            payload = _strict_json(rq6.model_path(root, p, v).read_text())
+            assert payload["sha256"] == rq6.qm.canonical_hash(payload)
+            assert payload["final"]["status"] == "fitted", (p, v)
+            assert rq6.load_model(root, p, v, plan, None)["sha256"] == payload["sha256"]
+    _strict_json((root / rq6.FUSION_DIR / rq6.PROPOSAL_FILE).read_text())
+
+
+def test_b2_on_disk_training_fits_on_comparisons_and_counts_misses_end_to_end(missing_on_disk):
+    """Each model's precision counts, recomputed here from the on-disk stores: the
+    unenrolled person's attempts fail end to end and are no comparison."""
+    root = missing_on_disk["root"]
+    feats = qf.load(root, "train")[0]
+    xmap = fd.complete_features(feats, rq6.feature_names())
+    lists = rq6.training_lists(root, TCFG, ["raw", "clean", "clean-sface"], require_pins=False)
+    seen_miss = 0
+    for p in PIPES:
+        st = store.open_store(_store_dir(root, p))
+        for v, entry in lists.items():
+            _, _, m, tm = fd.population_m(entry, xmap)
+            it = fd.P1(tm["P1"], st, m, xmap).internal(np.ones(len(m), bool))
+            n_miss = int(np.isneginf(it.gen_s).sum())
+            seen_miss += n_miss
+            counts = _strict_json(rq6.model_path(root, p, v).read_text())["precision"]["counts"]
+            e2e, comp = counts["P1_end_to_end"]["failures"], counts["P1_comparison"]["failures"]
+            assert e2e - comp == n_miss, (p, v)
+    assert seen_miss > 0  # the dropped registration's person is in the training lists
+
+
+def test_b2_on_disk_run_counts_misses_end_to_end_and_never_at_comparison_level(
+    lab, missing_on_disk
+):
+    """run() on the on-disk world, checked against an independent recomputation:
+    B0 end to end counts the misses as failures; comparison level and H6b's
+    Cllr_min use only the acquired, enrolled comparisons."""
+    root, m = missing_on_disk["root"], missing_on_disk["metrics"]
+    xmap = fd.complete_features(qf.load(root, "val")[0], rq6.feature_names())
+    tables, _ = common.load_list(root, "val", "clean", require_final=True)
+    fmr, key = SMALL["fmr"], common.fnmr_key(SMALL["fmr"])
+    for p in PIPES:
+        st = common.open_stores(root, [p])[p]
+        _, _, people, tm = fd.population_m(tables, xmap)
+        p1 = fd.P1(tm["P1"], st, people, xmap)
+        it = p1.internal(np.ones(p1.n, bool))
+        miss = np.isneginf(it.gen_s)
+        fin = ~miss
+        assert miss.sum() >= 2 and np.isfinite(it.gen_s[fin]).all(), p
+        groups = p1.group[it.gen_rows]
+        imp_groups = [p1.acq_group[it.imp_r], p1.col_group[it.imp_c]]
+        r = m["results"]["clean"][p]
+        # the genuine-failure minimum, end to end on B0: misses are failures
+        n_all, _ = fd.failures(it.gen_s, groups, it.imp_s, fmr)
+        n_comp, _ = fd.failures(it.gen_s[fin], groups[fin], it.imp_s, fmr)
+        assert r["genuine_failure_minimum"]["P1"]["failures"] == n_all == n_comp + int(miss.sum())
+        # B0 end to end (H6a) against B0 at comparison level (descriptive)
+        e2e = fd.VerificationData(it.gen_s, groups, it.imp_s, imp_groups, p1.n)
+        comparison = fd.VerificationData(it.gen_s[fin], groups[fin], it.imp_s, imp_groups, p1.n)
+        assert r["H6a"]["fnmr_B0"]["value"] == round(e2e.summary((fmr,))[key], 6)
+        assert r["descriptive"]["comparison_level_P1"]["B0"] == round(
+            comparison.summary((fmr,))[key], 6
+        )
+        assert r["H6a"]["fnmr_B0"]["value"] > r["descriptive"]["comparison_level_P1"]["B0"]
+        # H6b's floor: Cllr_min on the F1 scores of the comparisons only
+        payload = rq6.load_model(root, p, "clean", plan_rq6.load(), None)
+        f1 = fm.F1.from_dict(payload["final"]["f1"])
+        off, eta = f1.parts(p1.x)
+        gp = p1.acq_pos[it.gen_rows[fin]]
+        gen_z = off[gp] + np.exp(eta[gp]) * it.gen_s[fin]
+        imp_z = off[it.imp_r] + np.exp(eta[it.imp_r]) * it.imp_s.astype(np.float64)
+        y = np.r_[np.ones(len(gen_z), bool), np.zeros(len(imp_z), bool)]
+        floor = cal.CllrMin(np.r_[gen_z, imp_z], y).value()
+        assert r["H6b"]["cllr_min"] == pytest.approx(round(floor, 6), abs=1e-6), p
+    run_dir = root / common.RUNS_DIR / missing_on_disk["name"]
+    _strict_json((run_dir / "metrics.json").read_text())
+    body = (run_dir / "metrics.json").read_bytes()
+    assert export.check_file(run_dir / "metrics.json", body, _ids(lab["world"])) == []
+
+
+# ======================================================================= all-miss folds: Q guard
+
+# Every held-out fold estimable, as the plan's 10,000-impostor rule guarantees on
+# real data (the isolation world's folds are small, so a wider FMR stands in).
+ESTIMABLE_CFG = rq6.Config(
+    fmr=0.1,
+    lambdas=ISO_CFG.lambdas,
+    epsilon=ISO_CFG.epsilon,
+    min_fold_impostors=ISO_CFG.min_fold_impostors,
+)
+
+
+@pytest.fixture(scope="module")
+def all_miss_folds(iso_missing):
+    return _all_miss_in(iso_missing, (0, 1, 2))
+
+
+def _all_miss_in(iso_missing, folds: tuple[int, ...]):
+    """Valid inputs only. In ``folds``, every other person has no registration crop
+    (not enrolled; their punches are probes) and the rest have punches without
+    features (dropped from population F: enrolled, no probe). Those folds keep
+    their impostor comparisons, so they stay usable, but each genuine attempt in
+    them is a miss."""
+    tables, xmap, st = iso_missing["tables"], iso_missing["xmap"], iso_missing["full_store"]
+    rows = tables["P1"].to_pylist()
+    people = sorted({r["pid"] for r in rows if thinning.fold_of(r["pid"]) in folds})
+    unenrolled, probeless = set(people[0::2]), set(people[1::2])
+    regs = {r["image_id"] for r in rows if r["side"] == "reference" and r["pid"] in unenrolled}
+    no_features = {r["image_id"] for r in rows if r["side"] == "probe" and r["pid"] in probeless}
+    x2 = {k: v for k, v in xmap.items() if k not in no_features}
+    pids, t = fd.population_f(tables["P1"], x2)
+    p1 = fd.P1(t, _HiddenStore(st, regs), pids, x2)
+    return p1, thinning.keep_matrix(p1.acq_image, p1.col_pid)
+
+
+def test_two_classes_needs_genuine_and_impostor_labels():
+    assert rq6._two_classes(np.array([True, False]))
+    assert not rq6._two_classes(np.array([True, True]))
+    assert not rq6._two_classes(np.array([False, False]))
+    assert not rq6._two_classes(np.zeros(0, bool))
+
+
+def test_all_miss_folds_stay_usable_and_q_is_not_estimable_without_an_error(all_miss_folds):
+    """This raised 'a calibration map needs both classes' from the pooled Q fit."""
+    p1, keep = all_miss_folds
+    tr = rq6.Trainer(p1, keep, ESTIMABLE_CFG)
+    all_miss = [k for k in rq6.FOLDS if not np.isfinite(tr.held(k).gen_s).any()]
+    assert all_miss == [0, 1, 2]
+    # the documented rule is kept: >= 1 end-to-end genuine attempt and the impostors
+    assert all(tr.usable(k) for k in rq6.FOLDS)
+    out = tr.train()
+    assert out["calibration"]["status"] == "Q not estimable"
+    assert "q" not in out["calibration"]
+    oof_folds = out["calibration"]["folds_used"]
+    assert len(oof_folds) >= ESTIMABLE_CFG.min_outer  # the guard, not the fold count, decided
+    pooled = [out["outer"][str(k)] for k in oof_folds]
+    assert all(o["status"] == "fitted" for o in pooled)
+
+
+def test_a_held_out_fold_of_misses_has_no_loss_while_q_k_and_the_other_folds_fit(iso_missing):
+    """Only fold 0 is all misses: its inner pool holds both classes, so Q_k is
+    fitted, but it has no comparison to score - its losses are None (no error, no
+    finite number), and delta comes from the other folds alone."""
+    p1, keep = _all_miss_in(iso_missing, (0,))
+    tr = rq6.Trainer(p1, keep, ESTIMABLE_CFG)
+    assert [k for k in rq6.FOLDS if not np.isfinite(tr.held(k).gen_s).any()] == [0]
+    out = tr.train()
+    calib = out["calibration"]
+    assert all(o["status"] == "fitted" and o["q_k_blocks"] > 0 for o in out["outer"].values())
+    assert calib["status"] == "fitted" and calib["folds_used"] == list(rq6.FOLDS)
+    assert calib["c1_loss_k"]["0"] is None
+    for eps in ESTIMABLE_CFG.epsilons:
+        losses = dict(calib["loss_k"][rq6._key(eps)])
+        assert losses.pop("0") is None
+        assert len(losses) == len(rq6.FOLDS) - 1
+        assert all(v is not None and np.isfinite(v) for v in losses.values())
+        assert calib["delta"][rq6._key(eps)] == rq6._num(np.mean(list(losses.values())))
+
+
+def test_one_class_inner_pools_skip_q_k_and_one_class_oof_makes_q_not_estimable(
+    iso_p1, monkeypatch
+):
+    """Both guards on otherwise ordinary data: every held-out comparison set loses
+    its genuine rows, so no Q_k and no Q can be fitted - and neither raises."""
+    p1, keep, _ = iso_p1
+    scores = rq6.Trainer.comparison_scores
+
+    def impostors_only(self, f1, it):
+        z, y = scores(self, f1, it)
+        return z[~y], y[~y]
+
+    monkeypatch.setattr(rq6.Trainer, "comparison_scores", impostors_only)
+    out = rq6.Trainer(p1, keep, ISO_CFG).train()
+    fitted = [o for o in out["outer"].values() if o["status"] == "fitted"]
+    assert fitted and all("q_k_blocks" not in o for o in fitted)  # Q_k not estimable
+    assert out["calibration"]["status"] == "Q not estimable"
+    assert out["calibration"]["loss_k"] == {}
+    assert all(d is None for d in out["calibration"]["delta"].values())
+
+
+def test_two_class_q_and_q_k_still_fit(iso_p1):
+    p1, keep, _ = iso_p1
+    out = rq6.Trainer(p1, keep, ISO_CFG).train()
+    calib = out["calibration"]
+    assert calib["status"] == "fitted" and calib["q"]["starts"]
+    fitted = [o for o in out["outer"].values() if o["status"] == "fitted"]
+    assert fitted and all(o["q_k_blocks"] > 0 for o in fitted)
+    assert all(d is not None for d in calib["delta"].values())
+
+
+def test_an_unrelated_calibration_error_is_not_swallowed(iso_p1, monkeypatch):
+    """The guard tests the labels; it catches nothing. Any other failure of the
+    calibration fit on two-class data still propagates."""
+    p1, keep, _ = iso_p1
+
+    def broken(cls, scores, is_gen):
+        raise ValueError("an unrelated calibration failure")
+
+    monkeypatch.setattr(cal.PavMap, "fit", classmethod(broken))
+    with pytest.raises(ValueError, match="an unrelated calibration failure"):
+        rq6.Trainer(p1, keep, ISO_CFG).train()

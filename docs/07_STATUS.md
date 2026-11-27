@@ -2,6 +2,8 @@
 
 **2026-11-18:** phase 9.0 (RQ6) frozen; phase 9.1 code built and tested on synthetic data only. Rows below dated before that are kept as written.
 
+**2026-11-27:** phase 9 real-data work: the R0a and R0b training stores were rebuilt and anchored under A130 (A131, A132; deviations recorded there). Whether a pair check or P2 ran during the unresolved R0b interval is unknown (A132–A134); no successful pair check or P2 on the rebuilt stores is verified. R1, R2 and R3 have not run. `fusion/` was absent when A133 was recorded and must be checked again at any future preflight. Each remaining step needs its own preflight and separate owner approval.
+
 Updated 2026-11-14 (phases 1–4 complete; phase 6 built and run, **waiting for the owner's review**; phase 7 code built and tested on **synthetic data only**, real runs waiting).
 
 ## Done
@@ -61,8 +63,8 @@ Updated 2026-11-14 (phases 1–4 complete; phase 6 built and run, **waiting for 
 | Phase 7 code: frozen analysis plan (hash in code), phase-6 gate, RQ1, RQ2, P4 builder, RQ4 (fixed-effects slope, bins, rolling template), SFace-built clean list, CLI `study …` | `PHASE_07_CORE_STUDIES.md` §4 |
 | Synthetic evidence: every study finds planted effects and rejects absent ones; 441 Python (34 new) tests pass natively, 427 + 14 skipped in Docker, 95 % coverage; privacy guard 0 findings (denylist active); **no file in the private folder changed** | `PHASE_07_CORE_STUDIES.md` §6 |
 | Phase 9.0 (RQ6) plan frozen 2026-11-18 (A108): SFace + SCRFD primary, ArcFace secondary and phase-10 reference; amended and re-frozen 2026-11-19 at `b42dc7c6…` (A110, embeddings input only) | `PHASE_09_RQ6.md`, `plan_rq6.yaml` |
-| Phase 9.1 (RQ6) code built and tested on **synthetic data only**: `fusion/` package, calibration metrics, `fusion embed` (R0), `fusion fit` (R1), `study rq6`; training-only inputs and store checks added 2026-11-19 (A110); no real-data step run (R0–R3 each need owner approval) | `PHASE_09_RQ6.md` §13, §14 |
-| R1 container lifecycle changed to create, then start (W-B, 2026-11-22; A122 drafted for the owner's approval): run label, removal of this run's own never-started container by ID (never `-f`), bounded late-create watch; synthetic Docker rehearsal passed for every case it could exercise, four cases unverified (listed); full suite 1,529 passed; still no real-data step run | `PHASE_09_RQ6.md` §14.11, `04_DECISIONS.md` A122 |
+| Phase 9.1 (RQ6) code built and tested on **synthetic data only**: `fusion/` package, calibration metrics, `fusion embed` (R0), `fusion fit` (R1), `study rq6`; training-only inputs and store checks added 2026-11-19 (A110); no real-data step had run then; R0a and R0b have since run (A131, A132), R1–R3 have not (each needs owner approval) | `PHASE_09_RQ6.md` §13, §14 |
+| R1 container lifecycle changed to create, then start (W-B, 2026-11-22; A122 drafted for the owner's approval): run label, removal of this run's own never-started container by ID (never `-f`), bounded late-create watch; synthetic Docker rehearsal passed for every case it could exercise, four cases unverified (listed); full suite 1,529 passed; no real R1 step had run at the time of this verification | `PHASE_09_RQ6.md` §14.11, `04_DECISIONS.md` A122 |
 
 ## In progress
 
@@ -76,7 +78,8 @@ Updated 2026-11-14 (phases 1–4 complete; phase 6 built and run, **waiting for 
 |---|---|
 | **Owner's review of 50 items** (phase 6) | the owner: `make lab CMD="review set-password"`, `make app`, http://127.0.0.1:5173/#/review (`PHASE_06` §10) |
 | Phase 6 completion: precision, final exclusion list, frozen clean lists | the review |
-| Phase 7 real runs: `study sface-list`, `study p4`, `study rq1/rq2/rq4` on val | phase 6 completion (final exclusion list) and the owner's approval (`PHASE_07` §10). Phase 5 stays optional |
+| Phase 7 status: UNKNOWN from the documents | `PHASE_07` §12 and §6.4–6.6 record real validation runs (RQ1, RQ2, RQ4, 2026-11-14/15) and phase 7 complete, while §9 of the same document still lists the phase-6 review and the phase-7 real-run approval as pending, and no repository record of phase-6 completion was found; the owner to confirm which is current. W-6 open: no repository record shows that the RQ1 reference run `study-rq1-val-2026-11-15T04-49-12` used no `--bootstrap` or `--seed` override; to be resolved, or the owner's fallback decision recorded, before R3 (A121) |
+| Phase 9 R1 path: secure store-hash input and execution design, then pair check, P2, `fusion/` creation, R1 | each needs its own preflight and separate owner approval; the R0b interval is unresolved (A132–A134) and no step may rely on a claim that nothing ran |
 | `sudo loginctl enable-linger $USER` (optional, plan §3 step 7) | only needed if the rootless daemon must run without a login session; not required so far |
 
 ## Blocked

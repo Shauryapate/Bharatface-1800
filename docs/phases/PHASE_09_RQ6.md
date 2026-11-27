@@ -441,7 +441,11 @@ earlier real run took about 11 hours (cause not recorded).
 
 ### 13.5 Next steps (each needs owner approval)
 
-- **R0:** `make lab CMD="fusion embed"`, building the two training-only stores.
+- **R0:** two separate invocations of the approved R0 runner (§14.10, A119,
+  A124), each separately approved: `ops/r0/r0-step.sh real sface` (R0a, SFace)
+  and `ops/r0/r0-step.sh real arcface` (R0b, ArcFace), with the environment as
+  in the §14.10 command table. R0a and R0b have run under it (A131, A132).
+  *Superseded:* `make lab CMD="fusion embed"`; never use it for R0.
 - **R1:** `ops/r0/r1-step.sh real` (§14.11, A120), on the training split, with
   only R1's inputs mounted. *Superseded:* `make lab CMD="fusion fit"`, whose
   mounts expose the whole private folder (read-write) and the raw dataset; never
@@ -449,7 +453,11 @@ earlier real run took about 11 hours (cause not recorded).
 - **R2:** the owner reviews `fusion/appendix-proposal.json`; the appendix is
   completed by hand, its hash recorded as a decision and pinned in
   `APPENDIX_SHA256`.
-- **R3:** `make lab CMD="study rq6"`, once.
+- **R3:** no R3 execution command is currently authorised. R3 waits for a
+  compliant R3 runner, a plan amendment, their tests and a synthetic rehearsal,
+  each approved by the owner, and then a separate approval of the single R3 run.
+  *Not authorised:* `make lab CMD="study rq6"` (no A119 code and image check;
+  its phase-7 reproduction gate reads the shared stores, §14.7).
 
 ## 14. Amendment of 2026-11-19 (A110): training-only inputs for R0 and R1
 
@@ -545,7 +553,7 @@ the appendix can be frozen. The projection rule itself is unchanged.
 | New tests | `test_rq6_train_config.py` (14) · `test_rq6_embed.py` (16) · R1 checks and isolation in `test_rq6_study.py` · R0/R1 CLI paths in `test_cli_rq6.py` |
 | Plan and configuration hashes | recomputed from the files and equal to the approved values |
 | Frozen plans | `plan.yaml`, `plan_rq3.yaml` and the appendix unchanged |
-| Real-data steps | none run: R0, R1, R2 and R3 all await separate owner approval |
+| Real-data steps | none run at the time of this verification (2026-11-19). Since then R0a and R0b have run (A131, A132); R1, R2 and R3 have not run, and each awaits separate owner approval |
 
 ### 14.7 Disclosed limitations
 
@@ -628,7 +636,7 @@ private folder.
 |---|---|---|
 | `r0_mounts.py` | host, `python -I` | reads the three pinned training P1 tables; checks every training crop as the container will see it; prints one read-only `--mount` per training person (kept in memory); logs counts by role, the attempt nonce (A114) and the step (A115) as the first line of the empty attempt log |
 | `r0_abort.py` | host, `python -I` | records the aborted line (step, stage `mounts` or `run`, exit status, attempt nonce) when mount derivation or the container fails; checks first that the result is an appendable attempt log, writing nothing otherwise (A114) |
-| `r0-step.sh real\|rehearsal sface\|arcface` | host + Docker | one pipeline per step through the real CLI (`fusion embed --pipelines …`); mounts only the three P1 tables, the training crop folders, one weights file (read-only), one empty output folder and the attempt log |
+| `r0-step.sh real sface` and `r0-step.sh real arcface` (separate invocations; `rehearsal` replaces `real` for a rehearsal) | host + Docker | one pipeline per step through the real CLI (`fusion embed --pipelines …`); mounts only the three P1 tables, the training crop folders, one weights file (read-only), one empty output folder and the attempt log |
 | `r0_gate.py` | host, `python -I` | re-derives union, manifests, crop-byte hash, counts and weights hash without R0's code and compares them with the store; the store's recorded code hashes must equal the approved code manifest (A119) and, as a second check, the live source |
 | `r0-manifest.sh` | host, owner only | writes `ops/r0/approved-code.sha256` for the current tree (never overwrites) and prints its SHA-256, the trust anchor (A119) |
 | `r1-step.sh real\|rehearsal` | host + Docker | R1 with only its inputs mounted (§14.11, A120) |
@@ -1027,10 +1035,12 @@ every list, the plan's bootstrap; no `--lists`, `--bootstrap` or `--seed`.
 **Preparation (once, owner).** `umask 077; mkdir -m 700 "$HOME/bharatface-private/fusion"`
 (no `-p`). The quiet window of §14.10 applies: `make down` first.
 
-**Anchoring the stores (owner, after R0; F3).** Right after each R0 step's gate
-passed and its attempt was appended and verified, record in A120 **and in
-private notes** the attempt folder name and **both** of the store's file hashes,
-vectors and index (W-1, amended 2026-11-21):
+**Anchoring the stores (owner, after R0; F3; A130, A132).** Right after each R0
+step's gate passed and its attempt was appended and verified, and before any
+other step, the owner runs these commands in the owner's own terminal and writes
+the attempt folder name and **both** of the store's file hashes, vectors and
+index (W-1, amended 2026-11-21), in an off-machine private note the owner
+controls (A130 step 3):
 
 ```
 /usr/bin/sha256sum "$HOME/bharatface-private/embeddings/sface__scrfd__train/vectors.npy" \
@@ -1039,19 +1049,34 @@ vectors and index (W-1, amended 2026-11-21):
                    "$HOME/bharatface-private/embeddings/arcface_r50__scrfd__train/index.parquet"
 ```
 
-As with A119, the private-notes copy is the anchor; A120 is a repository file.
+That off-machine note is the store anchor. The four store hashes are never
+written in A120, in any other decision-log row or in any repository file; under
+A130 no Claude session sees or handles them, and A132's operating control
+applies to them. For the current stores the anchors are the owner's phone notes
+described in A131 and A132. The four store hashes are separate from the A119
+code-manifest anchor, whose recording is governed by A119 and A124 and is not
+changed here; how A132's operating control applies to the manifest anchor is an
+open owner question.
 A store whose R0 `result.json` predates W-1 (no `index_sha256`) can never bind:
 R1 refuses it rather than accept the vectors alone, and a new approved R0 is
 needed.
 
-**Command.**
-
-```
-R0_IMAGE_ID=<A119 image ID> R0_APPROVED_MANIFEST=<A119 anchor> \
-R1_ATTEMPTS=<R0a attempt folder>,<R0b attempt folder> \
-R1_APPROVED_STORES=<SFace vectors>:<SFace index>,<ArcFace vectors>:<ArcFace index> \
-bash ops/r0/r1-step.sh real
-```
+**Command: none is currently documented or authorised.** In the present
+interface the four store hashes are supplied through the environment variable
+`R1_APPROVED_STORES`, and `r1-step.sh` passes them to `r1_bind.py` as
+command-line arguments. Both routes can expose them: environment variables may
+be inherited by the child processes the step starts, and command-line arguments
+may be visible through process inspection, depending on system permissions and
+configuration. No wording here can make that safe, and the same
+applies to any P2 binding check, which uses the same `r1_bind.py`; no P2 command
+is authorised either. R1 and P2 remain blocked until the owner approves a secure
+input and execution design. How the hashes are entered and passed, and how the
+integrity of the Python runtime that receives them is controlled, are unresolved
+and await the owner's technical decisions and a threat-model review; no single
+mechanism, such as standard input alone, is taken here to be sufficient. The
+approved design then needs its implementation, tests, a synthetic rehearsal, a
+new approved code manifest and a decision row, each approved by the owner, and
+after that R1 and P2 each need their own preflight and separate owner approval.
 
 **What it checks, in order, before it starts anything:** the A119 code manifest,
 `DOCKER_HOST`, the approved image (exactly as R0); the training configuration

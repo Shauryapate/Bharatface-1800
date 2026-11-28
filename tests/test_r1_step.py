@@ -10,12 +10,19 @@ temporary folder holding a synthetic private folder - never the real one.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
+import pty
+import select
 import shutil
 import subprocess
 import sys
+import termios
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -131,6 +138,130 @@ def _anchors(private: Path) -> list[tuple[str, str]]:
 def _env_anchors(anchors) -> str:
     """R1_APPROVED_STORES: SFACE_V:SFACE_I,ARCFACE_V:ARCFACE_I."""
     return ",".join(":".join(a) for a in anchors)
+
+
+def _typed(anchors) -> list[str]:
+    """What the owner types at the four hidden prompts: SFace vectors, SFace index,
+    ArcFace vectors, ArcFace index (A135)."""
+    return [h for pair in anchors for h in pair]
+
+
+PROMPT = b"SHA-256 of "
+
+
+class _Tty:
+    """A pseudo-terminal that becomes the controlling terminal of a new session led
+    by the started process, as the owner's own terminal is. Records everything the
+    step writes to the terminal (``screen``)."""
+
+    def __init__(self):
+        self.master, self.slave = pty.openpty()
+        self.screen = b""
+        self._lock = threading.Lock()
+        self._done = False
+        self.final_echo = None
+        self._thread = threading.Thread(target=self._drain, daemon=True)
+
+    def preexec(self):
+        os.setsid()
+        fcntl.ioctl(self.slave, termios.TIOCSCTTY, 0)
+
+    def start(self):
+        self._thread.start()
+
+    def _drain(self):
+        while not self._done:
+            r, _, _ = select.select([self.master], [], [], 0.05)
+            if not r:
+                continue
+            try:
+                data = os.read(self.master, 4096)
+            except OSError:
+                return
+            if not data:
+                return
+            with self._lock:
+                self.screen += data
+
+    def prompts(self) -> int:
+        with self._lock:
+            return self.screen.count(PROMPT)
+
+    def wait_prompt(self, n: int, proc, timeout=60.0) -> bool:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self.prompts() >= n:
+                time.sleep(0.05)  # the read has started; echo is off by now
+                return True
+            if proc.poll() is not None:
+                return False
+            time.sleep(0.02)
+        return False
+
+    def type(self, data: bytes):
+        os.write(self.master, data)
+
+    def echo_on(self) -> bool:
+        """Whether echo is on: now, or as it was when the run ended."""
+        if self.final_echo is not None:
+            return self.final_echo
+        return bool(termios.tcgetattr(self.master)[3] & termios.ECHO)
+
+    def close(self):
+        try:
+            self.final_echo = bool(termios.tcgetattr(self.master)[3] & termios.ECHO)
+        except termios.error:
+            self.final_echo = False
+        self._done = True
+        self._thread.join(timeout=2)
+        for fd in (self.master, self.slave):
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+def _run_tty(cmd, env, typed=None, action=None, wrapper=False, timeout=120):
+    """Runs ``cmd`` as the leader of a new session whose controlling terminal is a
+    pseudo-terminal, types each value of ``typed`` only once its prompt is shown,
+    and returns (CompletedProcess, tty). ``action(tty, proc)`` replaces the typing
+    (interruption tests). The step's stdout and stderr stay separate pipes."""
+    tty = _Tty()
+    if wrapper:  # a leader that is not the step; never exec'd away
+        cmd = ["/bin/sh", "-c", '"$@"; exit $?', "wrapper", *cmd]
+    p = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        preexec_fn=tty.preexec,
+        pass_fds=(tty.slave,),
+    )
+    assert os.getpgid(p.pid) == p.pid != os.getpgid(0)  # its own group, not ours
+    tty.start()
+    out = {}
+
+    def collect():
+        out["o"], out["e"] = p.communicate()
+
+    reader = threading.Thread(target=collect, daemon=True)
+    reader.start()
+    try:
+        if action is not None:
+            action(tty, p)
+        elif typed:
+            for i, value in enumerate(typed, 1):
+                if not tty.wait_prompt(i, p):
+                    break
+                tty.type(value.encode() + b"\n")
+        reader.join(timeout)
+        if reader.is_alive():
+            os.killpg(p.pid, 9)  # the group made for this run only
+            reader.join(10)
+            raise subprocess.TimeoutExpired(cmd, timeout)
+    finally:
+        tty.close()
+    return subprocess.CompletedProcess(cmd, p.returncode, out.get("o", ""), out.get("e", "")), tty
 
 
 def _bind(private: Path, attempts=(A, B), anchors=None):
@@ -487,7 +618,9 @@ case "$1" in
     echo "x" >> "$T/create-count"
     if [ -f "$T/create-late" ] && { [ -f "$T/create-signal" ] || [ -f "$T/create-fails" ]; }; then
       late=$(cat "$T/create-late")  # the daemon finishes the create after the client is gone
-      ( /bin/sleep "$late"; echo "$NAME created $ID $LABEL 0 $IMAGE" >> "$C" ) \
+      # Detached like the daemon: immune to the hang-up the step's terminal session
+      # sends when the step (its leader) exits (A135: the step runs under a terminal).
+      ( trap '' HUP; /bin/sleep "$late"; echo "$NAME created $ID $LABEL 0 $IMAGE" >> "$C" ) \
         < /dev/null > /dev/null 2>&1 &
     fi
     if [ -f "$T/create-fails" ]; then
@@ -604,12 +737,16 @@ def _r1(
     run: str = FIT_OK,
     pgrep: str = "exit 1",
     session: str | None = None,
+    typed: list[str] | None = None,
+    mode: tuple[str, ...] = ("real",),
+    action=None,
+    keep_tty: bool = False,
     **env,
 ):
-    """``session``: None runs the step as a child of the test; 'lead' runs it in a
-    new session it leads (its own process group); 'wrapped' runs it under a shell
-    that leads the new session instead. Either way the test runner's group is never
-    the step's group, and a step still alive at the bound is killed by its group."""
+    """Runs ``r1-step.sh`` on a synthetic world under a pseudo-terminal (A135): the
+    step leads a new session whose controlling terminal it is ('wrapped': a shell
+    leads it instead), so the test runner's group is never the step's. ``typed``:
+    the four values typed at the hidden prompts (default: the world's anchors)."""
     home = tmp_path / "home"
     private = home / "bharatface-private"
     if not private.exists():
@@ -623,33 +760,21 @@ def _r1(
         "R0_IMAGE_ID": APPROVED,
         "R0_APPROVED_MANIFEST": anchor,
         "R1_ATTEMPTS": f"{A},{B}",
-        "R1_APPROVED_STORES": _env_anchors(_anchors(private)),
         **env,
     }
-    cmd = ["bash", str(repo / "ops" / "r0" / "r1-step.sh"), "real"]
-    if session is None:
-        r = subprocess.run(cmd, capture_output=True, text=True, env=full, timeout=120)
-    else:
-        if session == "wrapped":  # a leader that is not the step; never exec'd away
-            cmd = ["/bin/sh", "-c", '"$@"; exit $?', "wrapper", *cmd]
-        p = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=full,
-            start_new_session=True,
-        )
-        assert os.getpgid(p.pid) == p.pid != os.getpgid(0)  # its own group, not ours
-        try:
-            out, err = p.communicate(timeout=120)
-        except subprocess.TimeoutExpired:
-            os.killpg(p.pid, 9)  # the group made for this run only
-            p.communicate()
-            raise
-        r = subprocess.CompletedProcess(cmd, p.returncode, out, err)
+    full = {k: v for k, v in full.items() if v is not None}
+    cmd = ["bash", str(repo / "ops" / "r0" / "r1-step.sh"), *mode]
+    r, tty = _run_tty(
+        cmd,
+        full,
+        typed=_typed(_anchors(private)) if typed is None else typed,
+        action=action,
+        wrapper=session == "wrapped",
+    )
     calls_file = tmp_path / "docker-calls"
     calls = calls_file.read_text().splitlines() if calls_file.exists() else []
+    if keep_tty:
+        return r, calls, private, tty
     return r, calls, private
 
 
@@ -708,10 +833,13 @@ def test_a_bound_real_r1_runs_with_exactly_its_mounts(tmp_path, repo):
     [
         ({"R1_ATTEMPTS": ""}, "set R1_ATTEMPTS"),
         ({"R1_ATTEMPTS": f"{B},{A}"}, "set R1_ATTEMPTS"),
-        ({"R1_APPROVED_STORES": "abc,def"}, "set R1_APPROVED_STORES"),
-        # W-1: the vectors-only format (before the index anchor) is refused
-        ({"R1_APPROVED_STORES": f"{'a' * 64},{'b' * 64}"}, "set R1_APPROVED_STORES"),
-        ({"R1_APPROVED_STORES": f"{'a' * 64}:{'b' * 64},{'c' * 64}"}, "set R1_APPROVED_STORES"),
+        # A135: the old environment interface is refused, whatever it holds
+        ({"R1_APPROVED_STORES": "abc,def"}, "R1_APPROVED_STORES is set"),
+        (
+            {"R1_APPROVED_STORES": f"{'a' * 64}:{'b' * 64},{'c' * 64}:{'d' * 64}"},
+            "R1_APPROVED_STORES is set",
+        ),
+        ({"R1_APPROVED_STORES": ""}, "R1_APPROVED_STORES is set"),
         ({"R0_APPROVED_MANIFEST": "0" * 64}, "does not match the approved hash"),
         ({"DOCKER_HOST": ""}, "DOCKER_HOST is set"),
     ],
@@ -730,7 +858,7 @@ def test_an_unbound_store_starts_nothing(tmp_path, repo):
     home.mkdir()
     private = _private(home)
     sa, sb = _anchors(private)
-    r, calls, _ = _r1(tmp_path, repo, anchor, R1_APPROVED_STORES=_env_anchors([sb, sb]))
+    r, calls, _ = _r1(tmp_path, repo, anchor, typed=_typed([sb, sb]))
     assert r.returncode == 1 and "not bound to the approved R0 attempts" in r.stderr, r.stderr
     assert not any(" run " in f" {c} " for c in calls)
 
@@ -1651,7 +1779,9 @@ def test_the_rehearsal_r1_runs_on_its_own_world_and_approves_nothing(tmp_path):
     w = tmp_path / "rehearsal"
     setup = ["--train", "12", "--val", "8", "--test", "4", "--punches", "4"]
     clean = {
-        k: v for k, v in os.environ.items() if not k.startswith(("R0_", "R1_", "BF_", "DOCKER"))
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("R0_", "R1_", "BF_", "DOCKER", "LD_"))
     }
     r = subprocess.run(
         ["bash", str(OPS / "r0-rehearsal-setup.sh"), *setup],
@@ -1666,20 +1796,17 @@ def test_the_rehearsal_r1_runs_on_its_own_world_and_approves_nothing(tmp_path):
     (private / "fusion").mkdir(mode=0o700)
     stubs = _stubs(tmp_path)
     image = "sha256:" + "0" * 64
-    r = subprocess.run(
+    r, _tty = _run_tty(
         ["bash", str(OPS / "r1-step.sh"), "rehearsal"],
-        capture_output=True,
-        text=True,
-        env={
+        {
             **clean,
             "PATH": f"{stubs}:{clean.get('PATH', '/usr/bin:/bin')}",
             "R0_REHEARSAL_DIR": str(w),
             "R0_IMAGE_ID": image,
             "R0_APPROVED_MANIFEST": "0" * 64,  # the owner's anchor is never read here
             "R1_ATTEMPTS": f"{A},{B}",
-            "R1_APPROVED_STORES": _env_anchors(_anchors(private)),
         },
-        timeout=120,
+        typed=_typed(_anchors(private)),
     )
     assert r.returncode == 0, r.stderr
     assert "REHEARSAL: synthetic world; code and image are NOT owner-approved" in r.stderr

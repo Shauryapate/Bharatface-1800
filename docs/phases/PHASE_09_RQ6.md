@@ -639,8 +639,9 @@ private folder.
 | `r0-step.sh real sface` and `r0-step.sh real arcface` (separate invocations; `rehearsal` replaces `real` for a rehearsal) | host + Docker | one pipeline per step through the real CLI (`fusion embed --pipelines …`); mounts only the three P1 tables, the training crop folders, one weights file (read-only), one empty output folder and the attempt log |
 | `r0_gate.py` | host, `python -I` | re-derives union, manifests, crop-byte hash, counts and weights hash without R0's code and compares them with the store; the store's recorded code hashes must equal the approved code manifest (A119) and, as a second check, the live source |
 | `r0-manifest.sh` | host, owner only | writes `ops/r0/approved-code.sha256` for the current tree (never overwrites) and prints its SHA-256, the trust anchor (A119) |
-| `r1-step.sh real\|rehearsal` | host + Docker | R1 with only its inputs mounted (§14.11, A120) |
-| `r1_bind.py` | host, `python -I` | binds R1 to the approved, appended, gated R0 attempts and the owner's store anchors, then prints R1's read-only mounts (§14.11) |
+| `r1-step.sh real` and `r1-step.sh real bind` (`rehearsal` replaces `real` for a rehearsal) | host + Docker | R1 with only its inputs mounted; with `bind`, P2: the binding check alone, with no container operation (§14.11, §14.12, A120, A135) |
+| `r1_bind.py` | host, `/usr/bin/python3.12 -I -S -B` with an empty bytecode prefix and an empty environment (§14.12) | standard library only; reads the manifest anchor and the four store hashes from its standard input; binds to the approved, appended, gated R0 attempts and the owner's store anchors and checks the pair condition; prints R1's read-only mounts (R1) or nothing (P2) (§14.11, A135) |
+| `r0_runtime.py` | loaded by `r1_bind.py` | start-up checks and verified imports: project source only as the manifest's exact bytes; no bytecode, zip, namespace or third-party import (§14.12, A135) |
 | `r0_pair.py` | host, `python -I` | after R0b: both stores agree on every field R1 compares |
 | `r0_append.py` | host, `python -I` | appends one finished attempt log to `access.log`, safely alongside other writers, with crash recovery (A112); `--verify` checks read-only that an attempt is appended (A113) |
 | `cli_rehearsal.py`, `make_world.py`, `r0-rehearsal-setup.sh` | rehearsal only | synthetic world and the real CLI with only the training configuration's bytes and pin swapped |
@@ -1061,22 +1062,24 @@ A store whose R0 `result.json` predates W-1 (no `index_sha256`) can never bind:
 R1 refuses it rather than accept the vectors alone, and a new approved R0 is
 needed.
 
-**Command: none is currently documented or authorised.** In the present
-interface the four store hashes are supplied through the environment variable
-`R1_APPROVED_STORES`, and `r1-step.sh` passes them to `r1_bind.py` as
-command-line arguments. Both routes can expose them: environment variables may
-be inherited by the child processes the step starts, and command-line arguments
-may be visible through process inspection, depending on system permissions and
-configuration. No wording here can make that safe, and the same
-applies to any P2 binding check, which uses the same `r1_bind.py`; no P2 command
-is authorised either. R1 and P2 remain blocked until the owner approves a secure
-input and execution design. How the hashes are entered and passed, and how the
-integrity of the Python runtime that receives them is controlled, are unresolved
-and await the owner's technical decisions and a threat-model review; no single
-mechanism, such as standard input alone, is taken here to be sufficient. The
-approved design then needs its implementation, tests, a synthetic rehearsal, a
-new approved code manifest and a decision row, each approved by the owner, and
-after that R1 and P2 each need their own preflight and separate owner approval.
+**Command (A135).** No hash is ever an argument or an environment variable of
+the step: `R1_APPROVED_STORES` is no longer read, and the step refuses while it is
+set. The step asks for the four store hashes at hidden prompts on the terminal;
+the owner types them from the owner's private record, never from a conversation
+or a file on this machine (A132). The A119 inputs are unchanged:
+
+```
+R0_IMAGE_ID=<A119 image ID> R0_APPROVED_MANIFEST=<A119 anchor> \
+R1_ATTEMPTS=<R0a attempt folder>,<R0b attempt folder> \
+bash ops/r0/r1-step.sh real bind      # P2: the binding check alone
+```
+
+and the same without `bind` for R1. **Neither may run yet:** both wait for the
+owner's approval of A135, a new approved code manifest recorded by the owner
+(the A124 manifest no longer matches the changed code, so a real step refuses
+until then), and the separate approval of each run. How A132's operating control
+applies to the manifest anchor, which still arrives as `R0_APPROVED_MANIFEST`
+(A119's own interface), remains an open owner question.
 
 **What it checks, in order, before it starts anything:** the A119 code manifest,
 `DOCKER_HOST`, the approved image (exactly as R0); the training configuration
@@ -1096,6 +1099,9 @@ mount specification). Last, it asks Docker (bounded, 20 s each) for any
 container named `bf-real-R1` or `bf-rehearsal-R1` **in any state**: one that
 exists refuses, so a name conflict never reaches `docker create` and a running fit
 is never joined; a Docker that cannot answer refuses too (fail closed).
+In P2 mode (`bind`) the order is the same up to the binding check, except that
+`fusion/` must be absent (P2 comes before it is created); after a passing check
+the step ends: it lists, creates or starts no container (§14.12).
 
 **Container lifecycle (W-2, amended 2026-11-21).** Just before the run the step
 notes `access.log`'s size; the run's outcome is read only from the lines
@@ -1352,3 +1358,80 @@ rehearsal; memory was not sampled in the A122 rehearsal). The rehearsal
 (`r1-step.sh rehearsal`, after both R0 rehearsal steps were appended and gated,
 anchored to the rehearsal stores' hashes) uses its own synthetic manifest and
 approves nothing.
+
+### 14.12 Secure binding and P2 (A135, 2026-11-28)
+
+**Why.** The earlier interface took the four store hashes in an environment
+variable and passed them to `r1_bind.py` as command-line arguments, and the host
+binding check ran in the `.venv` with site start-up code, third-party libraries
+and cached bytecode that the manifest does not cover (§14.11; A119 Limits).
+
+**What changed.**
+
+- **Input.** `r1-step.sh` asks for the four hashes at hidden prompts on the
+  controlling terminal (`/dev/tty`), with echo off for the whole sequence. The
+  values live only in shell variables that are never exported (an export
+  attribute inherited from the caller is dropped first). Any malformed value, end
+  of input, Ctrl-C, Ctrl-\, Ctrl-Z, TERM or a closed terminal clears them,
+  restores the terminal settings and ends the step: no retry, no partial use, no
+  check. Core dumps are off. The manifest anchor and the four hashes reach the
+  binding check only through a pipe written by the shell's own `printf`, and the
+  check starts with an empty environment (`env -i`).
+- **Refusals before anything.** Shell tracing, verbose, allexport, errtrace or
+  functrace mode; `BASH_ENV`, `ENV`, `BASH_XTRACEFD` or `POSIXLY_CORRECT`;
+  inherited functions or traps; `extdebug`; any `LD_*` variable;
+  `R1_APPROVED_STORES`. **Owner note:** this machine's environment may set
+  `LD_LIBRARY_PATH`; unset it in the terminal used for P2 and R1.
+- **Runtime.** `r1_bind.py` uses the standard library alone and runs under the
+  root-owned `/usr/bin/python3.12` with exactly `-I -S -B -X
+  pycache_prefix=/proc/bf-no-pycache --check-hash-based-pycs always` (no other
+  option). `r0_runtime.check_startup` refuses any other start; `install` then
+  allows imports only from the root-owned standard library and from `src/`, where
+  each file is read once, its SHA-256 compared with the approved manifest, and
+  exactly those bytes compiled. No bytecode is read (procfs holds no cache), no
+  bare `.pyc`, zip archive, namespace package or third-party module is imported.
+  The training configuration is not parsed: its hash must be the approved one,
+  and the few values binding needs are pinned in `r1_bind.py` and checked against
+  the configuration by a test.
+- **Output.** One line on standard error: `{"bound": ["R0a", "R0b"], "check":
+  "passed"}`, or one fixed `STOP:` line that names no value and no path in the
+  private folder; an unexpected error gives a fixed line, never a traceback. In
+  R1 mode the mount list goes to the step on standard output; in P2 mode nothing
+  does.
+- **Pair condition.** The binding check also requires both stores to agree on
+  every field R1's fit compares and to carry the same index hash. This
+  recomputes the pair check's condition from the two `meta.json` files; it does
+  not replace the separately approved pair check (A130 order).
+- **P2 mode** (`r1-step.sh real bind`). The same preflight as R1 (A119 code
+  manifest, `DOCKER_HOST`, the one read-only image inspection of F5,
+  configuration hash, `access.log`, quiet window), except that `fusion/` must be
+  absent; then the prompts and the binding check, and the step ends. It never
+  lists, inspects, creates or starts a container and prints no mount list.
+- **Bytecode in the code trees.** The manifest check (`tree_problems`) now also
+  refuses a `.pyc` outside a `__pycache__` folder, a `__pycache__` that is not a
+  folder, and any `__pycache__` entry but `<module>.cpython-312[.opt-N].pyc` for
+  an existing `<module>.py`. All other host tools run with `-B` and the same empty
+  bytecode prefix, so no cached bytecode is read by any step.
+
+**What this does not protect against.** A process running as the owner's user,
+which can change the step, `r0_runtime.py` or `r1_bind.py` before they run, or
+act between the shell's manifest check and the import; root; a debugger attached
+to the process; keystroke capture before the terminal. `r0_runtime.py` and the
+entry script run before any check and cannot verify themselves (their hashes are
+compared with the manifest afterwards, which catches drift, not an attacker). The
+other host tools still use the `.venv` and its third-party libraries (A119
+Limits). The A119 manifest anchor still arrives as an environment variable.
+
+**Evidence.** `tests/test_r1_secure.py` and `tests/test_r1_step.py` (synthetic
+data, Docker stubbed): interpreter start-up refusals; verified imports with
+packages and relative imports; changed, unlisted, sourceless, namespace and
+third-party modules refused; a planted cache never read; the input and output
+contracts; every prompt failure (exit codes, terminal restored, no container
+operation); every instrumentation refusal; an exposure sweep of process
+arguments and environments (sampled), Docker's arguments and environment, the
+terminal and the run's files; a broken binding check (early exit and broken pipe,
+malformed output, missing or wrong `END`) and a refusing real one never reaching
+a container; P2 on a real rehearsal world with no Docker call at all. An
+independent review (2026-11-28) found seven issues - inherited exports, `LD_*`
+variables, echo between prompts, an overstated docstring, unpinned interpreter
+options, three weak tests and POSIX mode - all fixed with tests before A135.

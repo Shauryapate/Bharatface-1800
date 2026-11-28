@@ -7,7 +7,7 @@ W="${R0_REHEARSAL_DIR:-}"
 [ ! -e "$W" ] || stop "$W already exists"
 mkdir -m 700 "$W"
 mkdir -m 700 "$W/pending"
-(cd / && "$PY" -I "$SCRIPTS/make_world.py" "$W" "$@")
+(cd / && "${PYH[@]}" "$SCRIPTS/make_world.py" "$W" "$@")
 mkdir -m 700 "$W/private/embeddings/sface__scrfd__train" "$W/private/embeddings/arcface_r50__scrfd__train"
 [ -e "$W/private/access.log" ] || : > "$W/private/access.log"
 chmod 600 "$W/private/access.log"

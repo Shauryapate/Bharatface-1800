@@ -36,7 +36,7 @@ LOG="$H/access.log"
 for a in "$P"/R0*-*; do
   [ -e "$a" ] || continue
   # A113: never trust a marker file alone; re-prove the block in the log.
-  (cd / && "$PY" -I "$SCRIPTS/r0_append.py" "$a" "$LOG" --verify) >/dev/null \
+  (cd / && "${PYH[@]}" "$SCRIPTS/r0_append.py" "$a" "$LOG" --verify) >/dev/null \
     || stop "$(basename "$a") is not verified as appended (r0_append.py --verify)"
 done
 OUT="$H/embeddings/$STORE"
@@ -49,7 +49,7 @@ fi
 
 # A114: one 128-bit attempt nonce, made before the attempt exists; it goes into
 # the mounts line or, if mount derivation fails, into the aborted line.
-NONCE="$(cd / && "$PY" -I -c 'from bharatface.privacy import r0_records as r; print(r.new_attempt_nonce())')"
+NONCE="$(cd / && "${PYH[@]}" -c 'from bharatface.privacy import r0_records as r; print(r.new_attempt_nonce())')"
 [[ "$NONCE" =~ ^[ghjkmnpqrstvwxyz]{32}$ ]] || stop "could not make an attempt nonce"
 ATT="$P/$STEP-$(date -u +%Y%m%dT%H%M%SZ)"
 NAME="bf-$1-$STEP"
@@ -59,10 +59,10 @@ mkdir -m 700 "$ATT" || stop "could not create the attempt folder $ATT"
 true > "$ATT/access.log" \
   || stop "the attempt log of $ATT could not be created; owner recovery: 'attempt folder without a log' (PHASE_09 §14.10)"
 abort_line() {  # $1 stage  $2 exit status (or null)
-  (cd / && "$PY" -I "$SCRIPTS/r0_abort.py" "$ATT" "$STEP" "$1" "$2" "$NONCE") >/dev/null
+  (cd / && "${PYH[@]}" "$SCRIPTS/r0_abort.py" "$ATT" "$STEP" "$1" "$2" "$NONCE") >/dev/null
 }
 log_state() {  # ended | aborted | open (r0_abort.py --state, read-only)
-  (cd / && "$PY" -I "$SCRIPTS/r0_abort.py" --state "$ATT" "$STEP") || echo open
+  (cd / && "${PYH[@]}" "$SCRIPTS/r0_abort.py" --state "$ATT" "$STEP") || echo open
 }
 # 0 only if Docker answers within the bound and no container of this step exists
 # or each one has stopped; 1 if one may still run, Docker fails, times out or
@@ -78,8 +78,8 @@ container_stopped() {
 }
 OWNER_RECOVERY="owner recovery: 'unfinished attempt log' (PHASE_09 §14.10)"
 NO_NEW="No new aborted line was recorded; check verification or the recovery table."
-GATE_CMD="(cd / && $PY -I $SCRIPTS/r0_gate.py $H $ATT $PIPE $CONFIG $CONFIG_SHA $M $REPO/src $MANIFEST $ANCHOR) > $ATT/gate.json"
-OUTLIVED="when it has stopped: $PY -I $SCRIPTS/r0_abort.py --state $ATT $STEP; if 'ended', run the gate ($GATE_CMD)"
+GATE_CMD="(cd / && ${PYH[*]} $SCRIPTS/r0_gate.py $H $ATT $PIPE $CONFIG $CONFIG_SHA $M $REPO/src $MANIFEST $ANCHOR) > $ATT/gate.json"
+OUTLIVED="when it has stopped: ${PYH[*]} $SCRIPTS/r0_abort.py --state $ATT $STEP; if 'ended', run the gate ($GATE_CMD)"
 
 # A117: stop the tracked mount derivation (KILL; one write() is never split) and
 # reap it, within about 5 s; 1 if it is still there (uninterruptible I/O).
@@ -164,7 +164,7 @@ if (( RC != 0 )); then
     # A117: keep Docker's own exit status for the recovery; never re-typed or guessed
     printf '%s\n' "$RC" > "$ATT/docker_exit" || true
     disarm
-    stop "$STEP: Docker exited $RC but $NAME may still be running (or Docker could not tell); no aborted line was recorded; the status is kept in $ATT/docker_exit. $OUTLIVED, then record it: $PY -I $SCRIPTS/r0_abort.py $ATT $STEP run $RC <nonce of the log's first line>, then append; if 'open', $OWNER_RECOVERY"
+    stop "$STEP: Docker exited $RC but $NAME may still be running (or Docker could not tell); no aborted line was recorded; the status is kept in $ATT/docker_exit. $OUTLIVED, then record it: ${PYH[*]} $SCRIPTS/r0_abort.py $ATT $STEP run $RC <nonce of the log's first line>, then append; if 'open', $OWNER_RECOVERY"
   fi
   if ! abort_line run "$RC"; then
     disarm
@@ -181,13 +181,13 @@ disarm  # the container logged its own end line
 # F8: a refusal never hides the append instruction. The attempt is appended and
 # verified either way; a refused store is never deleted, overwritten or reused.
 set +e
-(cd / && "$PY" -I "$SCRIPTS/r0_gate.py" "$H" "$ATT" "$PIPE" "$CONFIG" "$CONFIG_SHA" "$M" "$REPO/src" \
+(cd / && "${PYH[@]}" "$SCRIPTS/r0_gate.py" "$H" "$ATT" "$PIPE" "$CONFIG" "$CONFIG_SHA" "$M" "$REPO/src" \
   "$MANIFEST" "$ANCHOR") > "$ATT/gate.json"
 GATE_RC=$?
 set -e
 if [ -s "$ATT/gate.json" ]; then cat "$ATT/gate.json"; fi
-echo "next: $PY -I $SCRIPTS/r0_append.py $ATT <access.log>   (A112; --resume after an interruption)"
-echo "then: $PY -I $SCRIPTS/r0_append.py $ATT <access.log> --verify"
+echo "next: ${PYH[*]} $SCRIPTS/r0_append.py $ATT <access.log>   (A112; --resume after an interruption)"
+echo "then: ${PYH[*]} $SCRIPTS/r0_append.py $ATT <access.log> --verify"
 if [ "$1" = rehearsal ]; then
   echo "REHEARSAL: this was not an approved R0 run; its result approves nothing (A119)" >&2
 fi

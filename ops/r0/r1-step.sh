@@ -1,26 +1,59 @@
 #!/usr/bin/env bash
-# R1 (fusion fit) through the real CLI with only its inputs mounted (PHASE_09 §14.11, A120).
+# R1 (fusion fit), or P2 (the binding check alone), through the real CLI with only
+# its inputs mounted (PHASE_09 §14.11, A120, A135).
 #   R0_IMAGE_ID=sha256:... R0_APPROVED_MANIFEST=<A119 anchor> \
 #   R1_ATTEMPTS=<R0a attempt folder>,<R0b attempt folder> \
-#   R1_APPROVED_STORES=<SFace vectors>:<SFace index>,<ArcFace vectors>:<ArcFace index> \
-#   r1-step.sh real                      (each a SHA-256: vectors.npy, index.parquet; W-1)
+#   r1-step.sh real          R1: bind, then the fit in its container
+#   r1-step.sh real bind     P2: bind only; never lists, creates or starts a container
 #   (the same with R0_REHEARSAL_DIR=/path and 'rehearsal' after both R0 rehearsal steps)
+# The four store hashes (SFace vectors and index, ArcFace vectors and index; W-1)
+# are typed by the owner at hidden prompts on the terminal, from the owner's private
+# record (A132). They are never arguments or environment variables, never printed,
+# and reach the binding check only through a pipe (A135).
 # Needs the owner's approval. Never deletes, overwrites or retries a file. The one
 # thing it ever removes is its own container when that never started (W-B: proven by
 # this run's name, label and image, removed by ID with 'docker rm', never -f). The fit
 # command is fixed: every list, the plan's bootstrap (no --lists, --bootstrap, --seed).
+
+# A135: nothing that could trace or replace this shell may run while the hashes are
+# typed: no tracing, verbose or allexport mode, no start-up file, no inherited
+# function or trap, no debugging or POSIX mode, no dynamic-loader variable.
+case "$-" in
+  *x*|*v*|*a*|*E*|*T*)
+    echo "STOP: shell tracing, verbose, allexport, errtrace or functrace is on; run the step in a plain bash (A135)" >&2
+    exit 1 ;;
+esac
+for _v in $(compgen -e); do
+  case "$_v" in LD_*)
+    echo "STOP: $_v is set; no dynamic-loader variable may be set for this step (A135)" >&2
+    exit 1 ;;
+  esac
+done
+unset _v
+if [ -n "${BASH_ENV+set}${ENV+set}${BASH_XTRACEFD+set}${POSIXLY_CORRECT+set}" ] \
+  || [[ ":${SHELLOPTS:-}:" =~ :(xtrace|verbose|allexport|errtrace|functrace): ]] \
+  || [ -n "$(declare -F)" ] || [ -n "$(trap -p DEBUG RETURN ERR)" ] || shopt -q extdebug; then
+  echo "STOP: a start-up file, inherited function, trap, debugging mode or preloaded library is set; unset it and run the step in a plain bash (A135)" >&2
+  exit 1
+fi
 source "$(dirname "$0")/common.sh"
+[ -z "${R1_APPROVED_STORES+set}" ] \
+  || stop "R1_APPROVED_STORES is set; unset it - the store hashes are typed only at the hidden prompts (A135)"
 [[ "${R0_IMAGE_ID:-}" =~ ^sha256:[0-9a-f]{64}$ ]] \
   || stop "set R0_IMAGE_ID to the image ID recorded in A119 (docs/04_DECISIONS.md); a rehearsal takes any local image ID"
 [[ "${R1_ATTEMPTS:-}" =~ ^(R0a-[0-9]{8}T[0-9]{6}Z),(R0b-[0-9]{8}T[0-9]{6}Z)$ ]] \
   || stop "set R1_ATTEMPTS to the R0a and R0b attempt folder names recorded in A120 (R0a-...,R0b-...)"
 A="${BASH_REMATCH[1]}"; B="${BASH_REMATCH[2]}"
-# W-1: per store, the vectors and the index hash: SFACE_V:SFACE_I,ARCFACE_V:ARCFACE_I
-[[ "${R1_APPROVED_STORES:-}" =~ ^([0-9a-f]{64}:[0-9a-f]{64}),([0-9a-f]{64}:[0-9a-f]{64})$ ]] \
-  || stop "set R1_APPROVED_STORES to <SFace vectors>:<SFace index>,<ArcFace vectors>:<ArcFace index> SHA-256 values from your own record (A120)"
-SA="${BASH_REMATCH[1]}"; SB="${BASH_REMATCH[2]}"
+BIND_ONLY=""
+case "${2:-}" in
+  "") ;;
+  bind) BIND_ONLY=1 ;;
+  *) stop "usage: $0 real|rehearsal [bind]" ;;
+esac
+(( $# <= 2 )) || stop "usage: $0 real|rehearsal [bind]"
 
-# A119: the same approval and the same checks as R0, before any private path.
+# A119: the same approval and the same checks as R0, before any private path
+# (P2 included: the one read-only image inspection of F5).
 case "${1:-}" in
   real)
     approved_preflight
@@ -33,27 +66,106 @@ case "${1:-}" in
     RUN=(python -P /rehearsal/cli_rehearsal.py)
     EXTRA=(--mount "type=bind,src=$SCRIPTS/cli_rehearsal.py,dst=/rehearsal/cli_rehearsal.py,readonly"
            --mount "type=bind,src=$CONFIG,dst=/rehearsal/config.yaml,readonly") ;;
-  *) stop "usage: $0 real|rehearsal" ;;
+  *) stop "usage: $0 real|rehearsal [bind]" ;;
 esac
 
 [ "$(/usr/bin/sha256sum < "$CONFIG" | /usr/bin/cut -d' ' -f1)" = "$CONFIG_SHA" ] || stop "training configuration hash"
 F="$H/fusion"; LOG="$H/access.log"
-[ -d "$F" ] && [ ! -L "$F" ] \
-  || stop "the output folder $F is missing or a symlink (see PHASE_09 §14.11 Preparation)"
+if [ -n "$BIND_ONLY" ]; then  # A135: P2 comes before fusion/ is created
+  [ ! -e "$F" ] && [ ! -L "$F" ] \
+    || stop "fusion/ already exists; P2 runs only before it is created (A130, A135)"
+else
+  [ -d "$F" ] && [ ! -L "$F" ] \
+    || stop "the output folder fusion/ is missing or a symlink (see PHASE_09 §14.11 Preparation)"
+fi
 [ -f "$LOG" ] && [ ! -L "$LOG" ] || stop "access.log is missing, a symlink or not a regular file"
 quiet_check  # also refuses while an earlier real R1 container still runs (its CLI is visible)
 # W-2: a rehearsal container runs cli_rehearsal.py, which quiet_check does not match.
 if pgrep -u "$(id -u)" -f -- 'cli_rehearsal\.py' >/dev/null; then
   stop "a rehearsal BharatFace command is running; wait for it to finish (PHASE_09 §14.11 Preparation)"
 fi
-if [ "$1" = rehearsal ]; then  # the image must exist; it is not compared with A119
+if [ "$1" = rehearsal ] && [ -z "$BIND_ONLY" ]; then  # the image must exist; not compared with A119
   verify_local_image "$R0_IMAGE_ID"
 fi
 
-# F3: both stores must be the ones the approved R0 attempts built and the owner
-# anchored; only then are R1's read-only input mounts printed.
-BIND="$(cd / && "$PY" -I "$SCRIPTS/r1_bind.py" "$H" "$P" "$CONFIG" "$CONFIG_SHA" "$A" "$B" "$SA" "$SB")" \
-  || stop "R1 is not bound to the approved R0 attempts and stores; nothing was started (A120)"
+# A135: the hidden prompts. The values live only in these shell variables, which are
+# never exported; on any interruption, end of input or malformed value they are
+# cleared, the terminal settings restored and the step ends: no retry, no partial use.
+unset V1 V2 V3 V4  # drops an export attribute the caller's environment may have set
+declare +x V1="" V2="" V3="" V4=""
+TTY_FD=""; TTY_SAVED=""
+clear_hashes() { V1=""; V2=""; V3=""; V4=""; unset V1 V2 V3 V4; }
+abort_input() {  # $1 message  $2 exit status
+  trap '' INT QUIT TSTP TERM HUP
+  clear_hashes
+  if [ -n "$TTY_FD" ]; then
+    [ -z "$TTY_SAVED" ] || stty "$TTY_SAVED" <&"$TTY_FD" 2>/dev/null || true
+    printf '\n' >&"$TTY_FD" 2>/dev/null || true
+  fi
+  echo "STOP: $1; nothing was checked or started (A135)" >&2
+  exit "$2"
+}
+read_store_hashes() {
+  local label value n=0
+  # A failed 'exec' redirection would end the shell without a message: test first.
+  { : <>/dev/tty; } 2>/dev/null \
+    || stop "no terminal: the store hashes are typed only at a hidden prompt (A132, A135)"
+  exec {TTY_FD}<>/dev/tty
+  [ -t "$TTY_FD" ] || abort_input "no terminal for the hidden prompts" 1
+  TTY_SAVED="$(stty -g <&"$TTY_FD" 2>/dev/null)" || abort_input "the terminal settings could not be read" 1
+  ulimit -c 0
+  # Echo is switched off once, below, with stty; 'read' runs without -s, so it keeps
+  # no terminal state of its own that would be put back after these traps restore it.
+  trap 'abort_input "interrupted at the prompt (Ctrl-C)" 130' INT
+  trap 'abort_input "interrupted at the prompt (Ctrl-\\)" 131' QUIT
+  trap 'abort_input "suspended at the prompt (Ctrl-Z); the step does not wait suspended" 148' TSTP
+  trap 'abort_input "terminated at the prompt" 143' TERM
+  trap 'abort_input "the terminal closed at the prompt" 129' HUP
+  # Echo stays off from before the first prompt until the restore below: nothing
+  # typed ahead or pasted in pieces is ever shown, even between two reads.
+  stty -echo <&"$TTY_FD" 2>/dev/null || abort_input "the terminal echo could not be switched off" 1
+  for label in "SFace vectors.npy" "SFace index.parquet" "ArcFace vectors.npy" "ArcFace index.parquet"; do
+    n=$((n + 1))
+    builtin printf 'SHA-256 of %s (typed, not shown): ' "$label" >&"$TTY_FD"
+    value=""
+    if ! IFS= builtin read -r -u "$TTY_FD" value; then
+      value=""
+      abort_input "no input at the prompt (end of input or a closed terminal)" 1
+    fi
+    builtin printf '\n' >&"$TTY_FD" 2>/dev/null || true
+    [[ "$value" =~ ^[0-9a-f]{64}$ ]] \
+      || { value=""; abort_input "a value typed at the prompt is not a SHA-256 (64 lower-case hex)" 1; }
+    builtin printf -v "V$n" '%s' "$value"
+    value=""
+  done
+  stty "$TTY_SAVED" <&"$TTY_FD" 2>/dev/null || true
+  exec {TTY_FD}>&-
+  TTY_FD=""
+  trap - INT QUIT TSTP TERM HUP
+}
+read_store_hashes
+
+# F3, A135: both stores must be the ones the approved R0 attempts built and the
+# owner anchored. The manifest anchor and the four hashes go to the binding check
+# through a pipe only (the writer is the shell's own printf), and the check starts
+# with an empty environment (env -i: it inherits no variable at all); the variables are
+# cleared before the result is looked at. Any failure - a refusal, an early exit,
+# a broken pipe - stops here, before any container is listed, created or started.
+BMODE=r1; [ -z "$BIND_ONLY" ] || BMODE=p2
+BIND_RC=0
+BIND="$( { builtin printf '%s\n%s:%s,%s:%s\n' "$ANCHOR" "$V1" "$V2" "$V3" "$V4"; } \
+  | (cd / && exec /usr/bin/env -i LC_ALL=C "${PYSYS[@]}" "$SCRIPTS/r1_bind.py" "$BMODE" "$H" "$P" "$CONFIG" "$CONFIG_SHA" "$A" "$B" "$MANIFEST") )" \
+  || BIND_RC=$?
+clear_hashes
+(( BIND_RC == 0 )) || stop "R1 is not bound to the approved R0 attempts and stores; nothing was started (A120)"
+if [ -n "$BIND_ONLY" ]; then
+  [ -z "$BIND" ] || stop "the binding check wrote output in P2 mode; nothing else was done"
+  if [ "$1" = rehearsal ]; then
+    echo "REHEARSAL: this was not an approved P2; its result approves nothing (A119)" >&2
+  fi
+  echo "P2: the binding check passed. No container was listed, created or started. Next: fusion/ and R1, each with its own approval." >&2
+  exit 0
+fi
 readarray -t R1_MOUNTS <<< "$BIND"
 n=${#R1_MOUNTS[@]}
 last="${R1_MOUNTS[n-1]}"
@@ -69,7 +181,7 @@ RECOVERY="owner recovery 'ambiguous R1' (PHASE_09 §14.11): no erasure, no rerun
 # W-B: a 128-bit label only this invocation knows. Every container this step acts
 # on must carry it, have this run's name and this run's image (exact identity), so
 # a container of another run, or one that merely shares the name, is never touched.
-NONCE="$(cd / && "$PY" -I -c 'import secrets; print(secrets.token_hex(16))')"
+NONCE="$(cd / && /usr/bin/env -i LC_ALL=C "${PYSYS[@]}" -c 'import secrets; print(secrets.token_hex(16))')"
 [[ "$NONCE" =~ ^[0-9a-f]{32}$ ]] || stop "could not make an R1 run label; nothing was started"
 LABEL="bf.r1.run=$NONCE"
 NEVER_STARTED="0001-01-01T00:00:00Z"  # Docker's StartedAt for a container never started
@@ -174,7 +286,7 @@ done
 
 STATE_CMD=""
 fit_state() {  # none | started | ended | failed | unknown (only this run's lines)
-  (cd / && "$PY" -I "$SCRIPTS/r1_bind.py" --state "$LOG" "$OFFSET") 2>/dev/null || echo unknown
+  (cd / && /usr/bin/env -i LC_ALL=C "${PYSYS[@]}" "$SCRIPTS/r1_bind.py" --state "$LOG" "$OFFSET") 2>/dev/null || echo unknown
 }
 # Exits with $1 (Docker's or the interruption's status) after naming what happened;
 # returns only when the fit ended and Docker exited 0.
@@ -260,7 +372,7 @@ on_exit() {
 # Never mounted: the raw dataset, crops, other splits or the rest of the private folder.
 OUT="$F/r1-result-$(date -u +%Y%m%dT%H%M%SZ).json"
 OFFSET="$(/usr/bin/stat -c %s -- "$LOG")"
-STATE_CMD="$PY -I $SCRIPTS/r1_bind.py --state $LOG $OFFSET"
+STATE_CMD="${PYSYS[*]} $SCRIPTS/r1_bind.py --state $LOG $OFFSET"
 UNSETTLED="(or Docker could not tell, or it could not be proven to be this run's); nothing was recorded, and only a container proven to be this run's that never started is ever removed. Inspect it with '${DOCKER[*]} ps --all --filter label=$LABEL'; when it is gone or exited, classify the run with $STATE_CMD; $RECOVERY"
 # W-C: the result file is made here, before any Docker call (noclobber: never over
 # an existing file), so every message can name it.

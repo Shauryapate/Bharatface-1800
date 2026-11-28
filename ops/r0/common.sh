@@ -8,6 +8,15 @@ export DOCKER_CONTEXT=rootless
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPTS/../.." && pwd)"
 PY="$REPO/.venv/bin/python"
+# A135: no host tool reads or writes bytecode. The prefix lies in procfs, where no
+# one can create it, so no cache can exist there; hash-based caches are always
+# checked. The host tools that need third-party libraries (numpy, pyarrow, PyYAML)
+# still run from the .venv (A119 Limits).
+NO_PYCACHE=(-B -X pycache_prefix=/proc/bf-no-pycache --check-hash-based-pycs always)
+PYH=("$PY" -I "${NO_PYCACHE[@]}")
+# A135: the binding check (r1_bind.py) uses the standard library alone and runs
+# under the root-owned system interpreter, without site start-up code (-S).
+PYSYS=(/usr/bin/python3.12 -I -S "${NO_PYCACHE[@]}")
 REAL_H="$HOME/bharatface-private"
 M="$HOME/bharatface-models"
 APPROVED_CONFIG_SHA256=452944d854f320e2c647d2d7acb67403289072acb59a1fd5e77f12e658b6fd97
@@ -50,8 +59,29 @@ quiet_check() {
 # bytecode caches and the manifest itself. Only root-owned coreutils read it.
 
 # Anything but a regular file or a folder there (a symlink, a FIFO) is refused.
+# A135: so is any bytecode the manifest does not cover and Python could import: a
+# .pyc outside a __pycache__ folder (a sourceless module), a __pycache__ that is not
+# a folder, and anything in a __pycache__ but a regular file named
+# <module>.cpython-312[.opt-N].pyc whose <module>.py sits next to that folder.
+# (No host tool reads such caches any more - NO_PYCACHE - but the check keeps the
+# tree free of anything that could be imported in their place.)
 tree_problems() {  # $1 repository
-  (cd "$1" && /usr/bin/find src/bharatface ops/r0 -name __pycache__ -prune -o ! -type f ! -type d -print)
+  (cd "$1" && {
+    /usr/bin/find src/bharatface ops/r0 -name __pycache__ -prune -o ! -type f ! -type d -print
+    /usr/bin/find src/bharatface ops/r0 -name __pycache__ -prune -o -name '*.pyc' -print
+    /usr/bin/find src/bharatface ops/r0 -name __pycache__ ! -type d -print
+    local d e n
+    while IFS= read -r -d '' d; do
+      while IFS= read -r -d '' e; do
+        n="${e##*/}"
+        if [ -L "$e" ] || [ ! -f "$e" ] \
+          || ! [[ "$n" =~ ^([A-Za-z_][A-Za-z0-9_]*)\.cpython-312(\.opt-[12])?\.pyc$ ]] \
+          || [ ! -f "${d%/__pycache__}/${BASH_REMATCH[1]}.py" ]; then
+          printf '%s\n' "$e"
+        fi
+      done < <(/usr/bin/find "$d" -mindepth 1 -print0)
+    done < <(/usr/bin/find src/bharatface ops/r0 -name __pycache__ -type d -print0)
+  })
 }
 
 manifest_files() {  # $1 repository; sorted repository-relative paths
@@ -60,7 +90,7 @@ manifest_files() {  # $1 repository; sorted repository-relative paths
 }
 
 write_manifest() {  # $1 repository  $2 output file (never overwritten: noclobber)
-  [ -z "$(tree_problems "$1")" ] || stop "a symlink or other non-regular file is in src/bharatface or ops/r0"
+  [ -z "$(tree_problems "$1")" ] || stop "a symlink, other non-regular file or importable stray bytecode is in src/bharatface or ops/r0"
   local files
   files="$(manifest_files "$1")"
   [ -n "$files" ] || stop "no files to list"
@@ -76,7 +106,7 @@ verify_manifest() {  # $1 repository  $2 manifest  $3 anchor
   [ "$(/usr/bin/sha256sum < "$2" | /usr/bin/cut -d' ' -f1)" = "$3" ] \
     || stop "the code manifest does not match the approved hash (A119)"
   ! LC_ALL=C /usr/bin/grep -qvE '^[0-9a-f]{64}  [^\\]+$' "$2" || stop "the code manifest is malformed (A119)"
-  [ -z "$(tree_problems "$1")" ] || stop "a symlink or other non-regular file is in src/bharatface or ops/r0 (A119)"
+  [ -z "$(tree_problems "$1")" ] || stop "a symlink, other non-regular file or importable stray bytecode is in src/bharatface or ops/r0 (A119)"
   [ "$(/usr/bin/cut -c67- "$2")" = "$(manifest_files "$1")" ] \
     || stop "files were added to or removed from src/bharatface or ops/r0 since the manifest was made (A119)"
   (cd "$1" && /usr/bin/sha256sum --strict --check --quiet "$2") >&2 \
@@ -142,7 +172,7 @@ p1_mounts() {
 # A116/A117: MOUNTS_PID and MOUNTS_FD name the running derivation (exec: the PID
 # is r0_mounts.py itself), so an interruption can stop it before recording.
 derive_mounts() {
-  exec {MOUNTS_FD}< <(cd / && exec "$PY" -I "$SCRIPTS/r0_mounts.py" "$1" "$2" "$3" "$4" "$5")
+  exec {MOUNTS_FD}< <(cd / && exec "${PYH[@]}" "$SCRIPTS/r0_mounts.py" "$1" "$2" "$3" "$4" "$5")
   MOUNTS_PID=$!
   readarray -t -u "$MOUNTS_FD" CROP_MOUNTS
   exec {MOUNTS_FD}<&-

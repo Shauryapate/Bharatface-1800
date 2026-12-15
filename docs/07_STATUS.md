@@ -1,5 +1,86 @@
 # 07 — Status
 
+## Dashboard (2026-12-15)
+
+The single place for current status. Statuses come from committed repository
+evidence (decision rows, phase documents, commits). Items marked *(session
+record)* come from Claude Code session records and are not otherwise in the
+repository. It gives no percentages, and estimates are labelled. The sections
+below it are history, kept as written.
+
+**Repository:** branch `main`; the last decision row is A137 (A138 is a draft
+awaiting the owner, not in `04_DECISIONS.md`; *session record*). Every entry in
+the A136 code manifest matches its file; nothing under `src/bharatface` or
+`ops/r0` has changed since A135. `main` is 13 commits ahead of `origin/main`
+(Claude does not push; *session record*).
+
+**Status values:** NOT STARTED · IN PROGRESS · BLOCKED · IMPLEMENTED · TESTED ·
+INDEPENDENTLY REVIEWED · OWNER APPROVAL REQUIRED · COMPLETED.
+
+### Phases 1–8 (as their own documents state)
+
+| Phase | Status stated | Conflict |
+|---|---|---|
+| 1–4 | complete (`PHASE_01`–`PHASE_04`) | phase 2 has three owner decisions pending and phase 3 has D-013 pending (`08_DEVELOPMENT_PLAN.md` progress table); the headers of `PHASE_03` and `PHASE_04` still say they await owner approval for the next phase |
+| 5 | optional, NOT STARTED | — |
+| 6 | "built and run, waiting for the owner's review" (`PHASE_06` header) | phase 7's code refuses to run until the clean lists are `final`, yet `PHASE_07` records real runs; the owner to confirm (see Pending) |
+| 7 | "phase 7 complete", 2026-11-15 (`PHASE_07` header) | the same document's §9 and this file's history still list approvals as pending |
+| 8 | "RQ3 complete on the validation split, verdict inconclusive", 2026-11-16 (`PHASE_08` header) | — |
+
+The progress table in `08_DEVELOPMENT_PLAN.md` still shows phases 7 and 8 as
+synthetic-only and phases 9–17 as planned; it is out of date and is not edited
+here (an approved document).
+
+### Phases 9–11
+
+| Task | Status | Evidence or what it waits for |
+|---|---|---|
+| 9.0 plan, frozen and amended | COMPLETED | A108, A110; `PHASE_09_RQ6.md` |
+| 9.1 code, synthetic data only | COMPLETED | `PHASE_09_RQ6.md` §13–§14 |
+| Secure R1/P2 binding and runtime | COMPLETED | A135 (owner accepted in A136) |
+| Code manifest after A135 | COMPLETED | A136 |
+| R0a and R0b training stores | COMPLETED, with recorded deviations | A131, A132; R0b interval accepted unresolved, A137 |
+| Access-log exception for the pair check | OWNER APPROVAL REQUIRED | A138 (draft, not in the repository; the owner's five review corrections not yet received; *session record*) |
+| Pair check | OWNER APPROVAL REQUIRED | its own preflight and separate approval (A137); A138 (draft) first |
+| P2, `fusion/` creation, R1 | OWNER APPROVAL REQUIRED | each separately, in A130's order (A137) |
+| R2 (appendix, projection step) | BLOCKED | the owner's projection-step decision (`PHASE_09` §14.5) |
+| R3 runner, amendment, rehearsal, single run | BLOCKED | the owner's R3 decisions D1–D5 (stated in earlier sessions, not recorded in the repository; unrelated to `01_DISCOVERY.md`'s D1–D5; *session record*), W-6 (A121), a plan amendment (`PHASE_09` §13.5) |
+| RQ6 report template (no results) | DRAFT, reviewed independently | `PHASE_09_RQ6_REPORT_TEMPLATE.md` (2026-12-15) |
+| RQ6 report | NOT STARTED | R3; must disclose the A137 limitations |
+| Pair-check tests (mismatch, error paths, no writes, no value leaks) | TESTED | `tests/test_r0_pair.py` (2026-12-15); no change to `ops/r0` |
+| Local QA command | TESTED | `make check` / `make check-fast`, `tools/check_docs.py` (2026-12-15) |
+| Phase 10 decision | BLOCKED | R3; P10-1 to P10-5 (`PHASE_10_11_PROPOSAL.md`) |
+| Phase 11 plan | DRAFT, not frozen; reviewed independently | `PHASE_11_PLAN_DRAFT.md`; P11-1 to P11-11 open |
+| Phase 11 export, parity, latency, test opening, model card | NOT STARTED | phase 10 and the frozen phase 11 plan |
+
+### Owner decisions needed
+
+A138 (draft) · pair-check, P2, `fusion/` and R1 approvals · R2 projection step · R3
+D1–D5 and W-6 · P10-1 to P10-5 · P11-1 to P11-11 · phase-6/7 status · the
+phase-2 open questions below · whether commit `bd7843b` was the owner's.
+
+### Tests and reviews
+
+| Check | Latest result |
+|---|---|
+| Full test suite | 1,656 passed, 0 failed, 96 % coverage (2026-11-28, A135) |
+| Lint, format, privacy guard, documentation and manifest checks | `make check-fast` (added 2026-12-15) |
+| Independent reviews | A135 security review (findings fixed, recorded in A135); Phase 10–11 proposal fact-check and Phase 11 plan review (*session record*) |
+
+### Time (Claude Code sessions; *session record*)
+
+Measured from session clocks unless marked as an estimate; earlier sessions
+were not timed, so no cumulative total exists.
+
+| Date | Active | Waiting | Work |
+|---|---|---|---|
+| 2026-11-28 | 58 min | 10 min | A135 implementation, review, commit |
+| 2026-11-30 | about 5 min | — | A136 draft, Phase 10–11 proposal |
+| 2026-12-01 | about 15 min (estimate) | — | A136, A137, pair-check reviews, A138 draft |
+| 2026-12-15 | from 14:16 IST, in progress | — | A138 revision, Phase 11 plan, this dashboard |
+
+---
+
 **2026-11-18:** phase 9.0 (RQ6) frozen; phase 9.1 code built and tested on synthetic data only. Rows below dated before that are kept as written.
 
 **2026-11-27:** phase 9 real-data work: the R0a and R0b training stores were rebuilt and anchored under A130 (A131, A132; deviations recorded there). Whether a pair check or P2 ran during the unresolved R0b interval is unknown (A132–A134); no successful pair check or P2 on the rebuilt stores is verified. R1, R2 and R3 have not run. `fusion/` was absent when A133 was recorded and must be checked again at any future preflight. Each remaining step needs its own preflight and separate owner approval.
@@ -80,7 +161,7 @@ Updated 2026-11-14 (phases 1–4 complete; phase 6 built and run, **waiting for 
 | **Owner's review of 50 items** (phase 6) | the owner: `make lab CMD="review set-password"`, `make app`, http://127.0.0.1:5173/#/review (`PHASE_06` §10) |
 | Phase 6 completion: precision, final exclusion list, frozen clean lists | the review |
 | Phase 7 status: UNKNOWN from the documents | `PHASE_07` §12 and §6.4–6.6 record real validation runs (RQ1, RQ2, RQ4, 2026-11-14/15) and phase 7 complete, while §9 of the same document still lists the phase-6 review and the phase-7 real-run approval as pending, and no repository record of phase-6 completion was found; the owner to confirm which is current. W-6 open: no repository record shows that the RQ1 reference run `study-rq1-val-2026-11-15T04-49-12` used no `--bootstrap` or `--seed` override; to be resolved, or the owner's fallback decision recorded, before R3 (A121) |
-| Phase 9 R1 path: the owner's review of A135 and a new code manifest the owner anchors and records, then the pair check, P2 (`r1-step.sh real bind`, hidden prompts), `fusion/` creation, R1 | each needs its own preflight and separate owner approval; the R0b interval is unresolved (A132–A134) and no step may rely on a claim that nothing ran |
+| Phase 9 R1 path (A135 accepted and the manifest re-approved in A136; the R0b interval accepted unresolved in A137): the A138 access-log exception, then the pair check, P2 (`r1-step.sh real bind`, hidden prompts), `fusion/` creation, R1 | each needs its own preflight and separate owner approval; no step may rely on a claim that nothing ran in the R0b interval (A132, A137) |
 | Phases 10–11 open choices: condition-3 threshold and count, optional condition-1 target, final pipeline, INT8, parity tolerance, pre-registration and runner for the single test-split opening (`PHASE_10_11_PROPOSAL.md`, a proposal; nothing in it is in force) | the owner; P10-1 to P10-3 are best settled before R3 is run |
 | `sudo loginctl enable-linger $USER` (optional, plan §3 step 7) | only needed if the rootless daemon must run without a login session; not required so far |
 

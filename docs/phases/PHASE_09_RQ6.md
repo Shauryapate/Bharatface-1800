@@ -14,6 +14,15 @@ own hash.
 Phase 9.1 code is built and tested on synthetic data only (§13). No model has been
 fitted on real data, and no RQ6 number exists on real data. The test split stays sealed until phase 11.
 
+**Note (2026-12-15; the text above and §12 are kept as written).** Since that
+status was written, the R0a and R0b training stores have been built under the
+approved R0 runner (A131, A132), the secure binding check was added (A135, §14.12),
+the code manifest was re-approved (A136), and the unresolved R0b interval was
+accepted as residual uncertainty (A137). `studies/plan_rq6.py` now checks the
+plan hash (§12's first item is out of date). The pair check, P2, `fusion/`, R1, R2
+and R3 have not run; each needs separate owner approval. The current status is in
+[`07_STATUS.md`](../07_STATUS.md), Dashboard.
+
 | | |
 |---|---|
 | Question | RQ6 — can small models trained on frozen embeddings narrow the cross-quality gap? |

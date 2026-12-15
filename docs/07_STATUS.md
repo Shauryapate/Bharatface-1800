@@ -14,6 +14,13 @@ the A136 code manifest matches its file; nothing under `src/bharatface` or
 `ops/r0` has changed since A135. `main` is 13 commits ahead of `origin/main`
 (Claude does not push; *session record*).
 
+**Delivery workflow (owner, 2026-12-15):** all remaining work is committed
+locally only; there are no intermediate pushes. One final push package is prepared
+after the whole project is complete and independently reviewed, and is pushed
+only on the owner's explicit authorisation. History is never rewritten.
+Pending owner decisions are grouped in
+[`OWNER_DECISION_PACKAGES.md`](OWNER_DECISION_PACKAGES.md) (packages A–F).
+
 **Status values:** NOT STARTED · IN PROGRESS · BLOCKED · IMPLEMENTED · TESTED ·
 INDEPENDENTLY REVIEWED · OWNER APPROVAL REQUIRED · COMPLETED.
 
@@ -44,7 +51,7 @@ here (an approved document).
 | Pair check | OWNER APPROVAL REQUIRED | its own preflight and separate approval (A137); A138 (draft) first |
 | P2, `fusion/` creation, R1 | OWNER APPROVAL REQUIRED | each separately, in A130's order (A137) |
 | R2 (appendix, projection step) | BLOCKED | the owner's projection-step decision (`PHASE_09` §14.5) |
-| R3 runner, amendment, rehearsal, single run | BLOCKED | the owner's R3 decisions D1–D5 (stated in earlier sessions, not recorded in the repository; unrelated to `01_DISCOVERY.md`'s D1–D5; *session record*), W-6 (A121), a plan amendment (`PHASE_09` §13.5) |
+| R3 runner, amendment, rehearsal, single run | BLOCKED | the owner's R3 decisions R3-D1 to R3-D5 (written out in `OWNER_DECISION_PACKAGES.md` C2; unrelated to `01_DISCOVERY.md`'s D1–D5), W-6 (A121), a plan amendment (`PHASE_09` §13.5) |
 | RQ6 report template (no results) | DRAFT, reviewed independently | `PHASE_09_RQ6_REPORT_TEMPLATE.md` (2026-12-15) |
 | RQ6 report | NOT STARTED | R3; must disclose the A137 limitations |
 | Pair-check tests (mismatch, error paths, no writes, no value leaks) | TESTED | `tests/test_r0_pair.py` (2026-12-15); no change to `ops/r0` |
@@ -55,8 +62,9 @@ here (an approved document).
 
 ### Owner decisions needed
 
-A138 (draft) · pair-check, P2, `fusion/` and R1 approvals · R2 projection step · R3
-D1–D5 and W-6 · P10-1 to P10-5 · P11-1 to P11-11 · phase-6/7 status · the
+Grouped by dependency in [`OWNER_DECISION_PACKAGES.md`](OWNER_DECISION_PACKAGES.md).
+In short: A138 (draft) and access logging for P2 and `--verify` · pair-check, P2, `fusion/` and R1 approvals · R2 projection step · R3
+R3-D1 to R3-D5 (W-6 is R3-D1) · P10-1 to P10-5 · P11-1 to P11-11 · phase-6/7 status · the
 phase-2 open questions below · whether commit `bd7843b` was the owner's.
 
 ### Tests and reviews
@@ -77,7 +85,8 @@ were not timed, so no cumulative total exists.
 | 2026-11-28 | 58 min | 10 min | A135 implementation, review, commit |
 | 2026-11-30 | about 5 min | — | A136 draft, Phase 10–11 proposal |
 | 2026-12-01 | about 15 min (estimate) | — | A136, A137, pair-check reviews, A138 draft |
-| 2026-12-15 | from 14:16 IST, in progress | — | A138 revision, Phase 11 plan, this dashboard |
+| 2026-12-15 | 14:16–15:00 IST, about 44 min by the clock, including time waiting on agents (not split) | — | A138 revision, Phase 11 plan, this dashboard, QA tooling, pair-check tests, RQ6 template |
+| 2026-12-15 | from 15:05 IST, in progress | — | decision packages, workflow update |
 
 ---
 

@@ -12,7 +12,8 @@ COMPOSE := docker compose
 CMD ?= doctor
 
 .PHONY: help venv lint-native test-native privacy docker-check build test test-py test-web \
-        lab app demo down bench web-lock private-root models-root models test-vision
+        lab app demo down bench web-lock private-root models-root models test-vision \
+        check check-fast
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -76,3 +77,12 @@ models-root: ## create the models folder with owner-only permissions
 
 private-root: ## create the private folder with owner-only permissions
 	@mkdir -p "$(BF_PRIVATE_HOST)" && chmod 700 "$(BF_PRIVATE_HOST)"
+
+check-fast: ## QA without the full test run: lint, format, privacy guard, docs check
+	.venv/bin/ruff check .
+	.venv/bin/ruff format --check .
+	.venv/bin/python -m bharatface.privacy.guard --tree
+	.venv/bin/python -I tools/check_docs.py
+
+check: check-fast ## full local QA: check-fast, then the whole pytest suite
+	.venv/bin/pytest -q -p no:cacheprovider

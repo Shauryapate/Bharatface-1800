@@ -32,16 +32,21 @@ def session(request: Request) -> SessionState:
 def login(body: LoginRequest, request: Request, response: Response) -> Response:
     root = request.app.state.private_root
     throttle: LoginThrottle = request.app.state.throttle
-    wait = throttle.retry_after()
+    if not credentials.is_set(root):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="no password set")
+    wait = throttle.begin()
     if wait:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
             detail="too many failed logins; wait and try again",
             headers={"Retry-After": str(wait)},
         )
-    if not credentials.is_set(root):
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="no password set")
-    if not credentials.verify(root, body.password):
+    try:
+        ok = credentials.verify(root, body.password)
+    except BaseException:
+        throttle.failed()
+        raise
+    if not ok:
         throttle.failed()
         access_log.record(root, "review-login", details={"ok": False})
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="wrong password")

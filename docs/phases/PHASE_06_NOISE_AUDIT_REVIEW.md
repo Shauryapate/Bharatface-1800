@@ -676,3 +676,25 @@ clean lists, rerun the clean benchmark and complete this document (§6 will
 gain "Review results"). Then **phase 7 — core studies** (RQ1 cross-quality
 gap, RQ2 model and detector comparison, RQ4 ageing) can start on raw and clean
 lists, with your approval.
+
+---
+
+## Note, 2026-12-19: review-app hardening
+
+Added after the phase text above was written; the earlier text is unchanged.
+
+- The private API no longer serves `/docs` or `/openapi.json` (Swagger UI loaded
+  unpinned scripts from a CDN on the origin that holds the session cookie).
+  `frontend/vite.config.js` proxies only `/api`. The earlier mentions of `/docs`
+  being proxied (section 5 diagram, the file list and the `/docs` check row) are
+  superseded. The demo app already had docs off and is unchanged.
+- The login throttle now reserves an attempt under the lock before the slow
+  password check (`LoginThrottle.begin()`, released by `failed()` or
+  `succeeded()`), so parallel wrong guesses cannot pass the 5-failure limit.
+- In `POST /auth/login`, 503 "no password set" is now checked before the throttle, so it takes
+  precedence over 429 (no credential check is possible without a password). When `begin()`
+  refuses because attempts are already in flight, `Retry-After: 1` is a placeholder, not a
+  real lock time.
+- The demo API's default CORS origins are now the demo UI's origin (port 5174,
+  as in `compose.yaml`) instead of the private UI's port 5173.
+- Tests: `tests/test_api.py` and `tests/test_api_review.py`.

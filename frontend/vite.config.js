@@ -9,11 +9,10 @@ export default defineConfig(({ mode }) => {
       host: '0.0.0.0', // inside the container; Compose publishes it on 127.0.0.1 only
       port: Number(process.env.BF_WEB_PORT || 5173),
       strictPort: true,
-      // /docs and /openapi.json: the private API's OpenAPI page, which has no
-      // published port of its own (phase 6: the API is on an internal network).
+      // Only /api is proxied: the API serves no /docs or /openapi.json page.
       proxy: proxyTarget
         ? Object.fromEntries(
-            ['/api', '/docs', '/openapi.json'].map((path) => [path, { target: proxyTarget }]),
+            ['/api'].map((path) => [path, { target: proxyTarget }]),
           )
         : undefined,
     },

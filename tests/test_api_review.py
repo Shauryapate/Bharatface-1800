@@ -213,6 +213,41 @@ def test_throttle_doubles_and_resets():
     assert t.retry_after() == 0
 
 
+def test_parallel_wrong_passwords_stop_at_the_failure_limit(client, monkeypatch):
+    import threading
+    import time
+
+    checked = []
+
+    def slow_wrong(_root, _password):
+        checked.append(1)
+        time.sleep(0.2)
+        return False
+
+    monkeypatch.setattr(credentials, "verify", slow_wrong)
+    codes = []
+
+    def attempt():
+        r = client.post("/api/v1/auth/login", json={"password": "wrong password!!"}, headers=CSRF)
+        codes.append(r.status_code)
+
+    threads = [threading.Thread(target=attempt) for _ in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(checked) <= 5
+    assert codes.count(401) <= 5 and codes.count(429) >= 15
+
+
+def test_throttle_begin_reserves_and_releases():
+    t = LoginThrottle(clock=Clock())
+    assert [t.begin() for _ in range(5)] == [0] * 5
+    assert t.begin() > 0
+    t.succeeded()
+    assert t.begin() == 0
+
+
 def test_password_rules_and_storage(tmp_path):
     with pytest.raises(credentials.CredentialError):
         credentials.set_password(tmp_path, "short")

@@ -81,14 +81,37 @@ class LoginThrottle:
     clock: callable = time.monotonic
     failures: int = 0
     locked_until: float = 0.0
+    in_flight: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def retry_after(self) -> int:
+        with self._lock:
+            return self._wait()
+
+    def _wait(self) -> int:
         remaining = self.locked_until - self.clock()
         return int(remaining) + 1 if remaining > 0 else 0
 
+    def begin(self) -> int:
+        """Reserve one attempt before the slow password check; 0 means reserved.
+
+        A non-zero result is the seconds to wait and nothing is reserved. Every
+        reservation must end in ``failed()`` or ``succeeded()``. Counting
+        attempts that are still being checked keeps parallel wrong guesses from
+        passing the limit. After a lock expires one attempt at a time is let in.
+        """
+        with self._lock:
+            wait = self._wait()
+            if wait:
+                return wait
+            if self.in_flight >= max(1, MAX_FAILURES - self.failures):
+                return 1
+            self.in_flight += 1
+            return 0
+
     def failed(self) -> None:
         with self._lock:
+            self.in_flight = max(0, self.in_flight - 1)
             self.failures += 1
             if self.failures >= MAX_FAILURES:
                 steps = self.failures - MAX_FAILURES
@@ -96,6 +119,7 @@ class LoginThrottle:
 
     def succeeded(self) -> None:
         with self._lock:
+            self.in_flight = max(0, self.in_flight - 1)
             self.failures = 0
             self.locked_until = 0.0
 

@@ -22,7 +22,9 @@ def create_app() -> FastAPI:
         title="BharatFace-1800 (private)",
         mode="private",
         cors_origins=settings.api.cors_origins,
-        docs=True,
+        # No Swagger UI: it loads unpinned scripts from a CDN on the origin that
+        # holds the session cookie.
+        docs=False,
     )
     app.state.private_root = settings.paths.private_root
     app.state.sessions = SessionStore()

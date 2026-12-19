@@ -1,6 +1,7 @@
 import subprocess
 import sys
 
+from fastapi.responses import HTMLResponse
 from fastapi.testclient import TestClient
 
 from bharatface_api import app_demo, app_private
@@ -19,6 +20,35 @@ def test_private_health_and_system():
         "private_root_configured",
         "phase",
     }
+
+
+def test_private_app_serves_no_swagger_ui_or_absolute_urls():
+    client = TestClient(app_private.create_app())
+    for path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+        r = client.get(path)
+        assert r.status_code == 404, path
+    app = app_private.create_app()
+    html_routes = [
+        r.path
+        for r in app.routes
+        if isinstance(getattr(r, "response_class", None), type)
+        and issubclass(r.response_class, HTMLResponse)
+    ]
+    assert html_routes == []
+    for path in ("/", "/docs", "/api/v1/health", "/api/v1/auth/session"):
+        r = client.get(path)
+        if "html" in r.headers.get("content-type", ""):
+            assert "http://" not in r.text and "https://" not in r.text, path
+
+
+def test_demo_default_cors_is_the_demo_ui_origin(monkeypatch):
+    monkeypatch.delenv("CORS_ORIGINS", raising=False)
+    client = TestClient(app_demo.create_app())
+    for origin in ("http://localhost:5174", "http://127.0.0.1:5174"):
+        r = client.get("/api/v1/health", headers={"Origin": origin})
+        assert r.headers["access-control-allow-origin"] == origin
+    r = client.get("/api/v1/health", headers={"Origin": "http://localhost:5173"})
+    assert "access-control-allow-origin" not in r.headers
 
 
 def test_demo_has_no_private_routes():

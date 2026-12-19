@@ -78,7 +78,7 @@ approve the next.
 
 | # | Operation | Precondition | Command or reference |
 |---|---|---|---|
-| B1 | Pair check (one run) | A1 or A2 recorded | the hardened command in the pair-check clarification: `cd / && /usr/bin/env -i LC_ALL=C <repo>/.venv/bin/python -I -B -X pycache_prefix=/proc/bf-no-pycache --check-hash-based-pycs always <repo>/ops/r0/r0_pair.py "$HOME/bharatface-private"`, or the documented §14.10 form (the owner chooses) |
+| B1 | Pair check (one run) | A1 or A2 recorded | the hardened command in the pair-check clarification: `cd / && /usr/bin/env -i LC_ALL=C <repo>/.venv/bin/python -I -B -X pycache_prefix=/proc/bf-no-pycache --check-hash-based-pycs always <repo>/ops/r0/r0_pair.py "$HOME/bharatface-private"`, or the documented §14.10 form (the owner chooses; that form lacks the bytecode flags and clean environment, see the note of 2026-12-19 below the `PHASE_09` §14.10 table) |
 | B2 | P2, the binding check | B1 passed; A2 decided; `LD_LIBRARY_PATH` unset | `R0_IMAGE_ID=… R0_APPROVED_MANIFEST=… R1_ATTEMPTS=… bash ops/r0/r1-step.sh real bind`; the four store hashes are typed from the phone note at hidden prompts (A132, A135) |
 | B3 | Create `fusion/` | B2 passed | `umask 077; mkdir -m 700 "$HOME/bharatface-private/fusion"` (`PHASE_09` §14.11) |
 | B4 | R1, the training-only fit | B3 done | `r1-step.sh real` (`PHASE_09` §14.11) |
@@ -201,9 +201,36 @@ latency and memory harness on synthetic input outside the code manifest.
 
 ---
 
+## G. Decisions raised by the pre-completion audit (2026-12-19)
+
+The audit was read-only: seven independent reviewers, each finding checked by
+two skeptics, plus a completeness critic. It confirmed 38 findings, all listed
+in the dashboard. Most are fixed on `main` (documentation, CI, the review app)
+or prepared on the local branch `manifest-changeset-1` (code covered by the
+manifest). The items below are yours, because each changes a research procedure,
+a policy or the public record.
+
+| # | Decision | Why it matters | Choices | *Recommendation (Claude, may be rejected)* |
+|---|---|---|---|---|
+| G1 | **Merge `manifest-changeset-1`** (fixes to code the A136 manifest covers) | Any merge changes the manifest, so every real step refuses until you approve a new one | (a) merge with the R3-D5 re-approval, as one new manifest; (b) merge now, with a separate re-approval before the pair check; (c) reject some or all of it | (a), unless you want the export and erasure fixes before any real step |
+| G2 | **The RQ6 verdict across lists** (`studies/fusion.py`). The code combines H6a and H6b within each list, then requires both clean lists to agree. The frozen rows `h6a_fusion.not_supported` and `h6b_calibration.not_supported` say "on either decide list". | The two readings give different verdicts when the lists disagree. This must be fixed before R3, while no result has been seen. | (a) implement the rows as frozen: per hypothesis, supported if every decide list supports it, not supported if either list does not, otherwise inconclusive; (b) record that `verdict.lists` ("a verdict stands only if both decide lists give it") overrides the "either" rows | (a): it is the more specific frozen text. Either way, record it before R3 |
+| G3 | **Frozen descriptive outputs not produced** (`studies/fusion.py`): C1 invariance on P2 and at comparison level; population F; comparison-level failure counts; the P2 Cllr_cal interval; exp(η) quantiles | The frozen plan lists them as reported | (a) implement them on the branch before R3; (b) record a decision dropping them | (a) |
+| G4 | **Owner review verdicts can withdraw exclusions they should keep** (`noise/clean.py`): exclusion reasons are overwritten, so "different people" and "contains other person" verdicts can remove a photo's other exclusion reasons | It affects how the frozen clean lists were or will be built. This is linked to F1. | (a) fix the logic, and check whether any frozen list was affected (needs a counts-only read of the review decisions); (b) record it as a known limitation | (a), after F1 is answered |
+| G5 | **Erasure does not survive a rebuild** (`privacy/forget.py`, `data/catalog.py`): a catalogue rebuild brings an erased person back, because no record of who was erased is kept | It makes the erasure promise in `PHASE_02` and the governance document untrue | (a) a private tombstone of erased people (keyed digests), which rebuilds refuse or drop; (b) document that erasure must be repeated after any rebuild | (a). The documentation is corrected meanwhile |
+| G6 | **`split` silently overwrites the frozen `splits.parquet`** (`cli_data.py`) | Re-running it after a batch change could move people between train, validation and test, which breaks the sealed test split | (a) refuse to overwrite a frozen split without an explicit owner flag; (b) document only | (a), on the branch |
+| G7 | **image_id is an unkeyed hash of the file path** (`data/hashing.py`) | Anyone holding the raw file listing can link image_ids to files. Changing the scheme would invalidate the frozen protocol hashes. | (a) keep it, and treat every table carrying image_id as identifying (now documented); (b) change it to a keyed hash at the next full rebuild | (a) now, (b) only if a rebuild ever happens |
+| G8 | **The test split is not unseen.** Phase 0's discovery embedded images before the split existed, and phases 3–4 aligned and embedded the whole research set, including test identities. It was never scored as test, and never read as test. | The Phase 11 plan and the model card must not claim the test images were never processed | (a) disclose it in the Phase 11 plan and model card ("processed for alignment and embedding; never evaluated or read as test"); (b) treat it as disqualifying and choose another held-out set | (a) |
+| G9 | **A134's committed home path.** Decision row A134, in local commit `9aaa5a4` (not yet pushed), contains an absolute path that includes this computer's account name | The final push would publish it. Your rule is that history is not rewritten. | (a) accept it, and fix the current text in a new commit (history keeps it); (b) authorise a one-time local history edit of unpushed commits before the final push (your explicit decision) | (a), unless the account name is sensitive to you |
+| G10 | **Web container egress** (`compose.yaml`): the Vite proxy that carries the review password, the session cookie and the crops has internet access | A compromised npm dependency could send them out | (a) a no-egress network for `web`, verified with a container egress probe; (b) serve a pre-built static bundle; (c) accept for localhost-only use | (a) or (b); both need a Docker check you approve |
+| G11 | **Image reproducibility** (Dockerfiles, `requirements.lock`): base images pinned by tag only, no hashes in the lock file | The approved image cannot be rebuilt exactly. If it is lost, real steps stop until you approve a new image. | (a) pin base images by digest and add lock hashes (needs network access to fetch the digests and hashes, which you approve); (b) keep a `docker save` archive of the approved image in the private folder; (c) both | (c) |
+| G12 | **Start Phases 12–17?** Enrolment service, volunteer test, dashboard, demo, report writer, archival | Each phase header shows that a phase starts only on your approval. Phase 12 depends on Phase 11's model. | (a) approve synthetic-only groundwork for phases 12, 14 and 15 now, in `backend/` and `frontend/`, outside the manifest; (b) wait for Phase 11 | (b) for 12; (a) is possible for 14 and 15's synthetic demo, if you want progress there |
+
+---
+
 ## Suggested order
 
-1. A1 and A2 together; F1 (it can change everything downstream).
+1. A1 and A2 together; F1 (it can change everything downstream); G2, G3 and G6
+   (they must be settled before R3); G9 before the final push.
 2. B1, then B2, B3 and B4, one at a time.
 3. C1 and R3-D1 to R3-D5 together, ideally with package D (P10-1 to P10-3)
    and E's four independent items.

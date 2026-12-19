@@ -11,8 +11,9 @@ below it are history, kept as written.
 **Repository:** branch `main`; the last decision row is A137 (A138 is a draft
 awaiting the owner, not in `04_DECISIONS.md`; *session record*). Every entry in
 the A136 code manifest matches its file; nothing under `src/bharatface` or
-`ops/r0` has changed since A135. `main` is 13 commits ahead of `origin/main`
-(Claude does not push; *session record*).
+`ops/r0` has changed since A135. The number of commits `main` is ahead of `origin/main` is not
+recorded here (it goes stale); obtain it with `git rev-list --count origin/main..HEAD`
+at the time of reading. Claude does not push (*session record*).
 
 **Delivery workflow (owner, 2026-12-15):** all remaining work is committed
 locally only; there are no intermediate pushes. One final push package is prepared
@@ -33,6 +34,11 @@ INDEPENDENTLY REVIEWED · OWNER APPROVAL REQUIRED · COMPLETED.
 | 6 | "built and run, waiting for the owner's review" (`PHASE_06` header) | phase 7's code refuses to run until the clean lists are `final`, yet `PHASE_07` records real runs; the owner to confirm (see Pending) |
 | 7 | "phase 7 complete", 2026-11-15 (`PHASE_07` header) | the same document's §9 and this file's history still list approvals as pending |
 | 8 | "RQ3 complete on the validation split, verdict inconclusive", 2026-11-16 (`PHASE_08` header) | — |
+
+**Note of 2026-12-19:** the history row "Discovery script written and tested on
+synthetic data" (Done table below) is not supported: no test of
+`discovery/embedding_discovery.py` exists in the repository. The row is left
+as written. See `01_DISCOVERY.md` (note of 2026-12-19).
 
 The progress table in `08_DEVELOPMENT_PLAN.md` still shows phases 7 and 8 as
 synthetic-only and phases 9–17 as planned; it is out of date and is not edited
@@ -71,7 +77,7 @@ phase-2 open questions below · whether commit `bd7843b` was the owner's.
 
 | Check | Latest result |
 |---|---|
-| Full test suite | 1,656 passed, 0 failed, 96 % coverage (2026-11-28, A135) |
+| Full test suite | 1,656 passed, 0 failed, 96 % coverage (2026-11-28, A135). Tests were added on 2026-12-15 (pair-check tests); a full suite run on 2026-12-15 after those additions exited 0 (the pass count is not printed by the project's pytest settings, so no new count is recorded; *session record*) |
 | Lint, format, privacy guard, documentation and manifest checks | `make check-fast` (added 2026-12-15) |
 | Independent reviews | A135 security review (findings fixed, recorded in A135); Phase 10–11 proposal fact-check and Phase 11 plan review (*session record*) |
 

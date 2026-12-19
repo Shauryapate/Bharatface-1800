@@ -677,3 +677,11 @@ the 21,791-image research set (~10 h estimated), **stage 3b** the remaining
 ~31,000 images. Phase 3 reads only `catalog.parquet` and `research_set.parquet`,
 never the folder tree. It also needs model weights, which means a download via
 the `fetch` service, so it will ask for that approval first.
+
+**Note of 2026-12-19: `image_id` is not keyed.** `image_id` is the first 16 hex
+characters of an unkeyed SHA-256 of the relative path (`stable_id(raw.rel_path)`
+in `src/bharatface/data/catalog.py`, `hashing.py`). It is not an HMAC like the
+person pseudonym. Anyone who holds the raw file listing (the relative paths)
+can recompute the hashes and link each `image_id` to its file. Treat image ids
+as linkable to files for anyone with the listing; they do not hide which file
+is meant.

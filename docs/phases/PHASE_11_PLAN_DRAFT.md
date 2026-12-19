@@ -350,6 +350,7 @@ the runner requirements).
 | Latency depends on the machine and thread count | A value is meaningful only with its machine and settings. |
 | Test results are private (B1b not granted) | No number goes in a public file or in a résumé without separate authorisation. |
 | Source documents are partly out of date | See the summary notes below. |
+| **The test split is unopened as test, but not unprocessed** (added 2026-12-19, pre-completion audit) | Before the split existed, phase 0 embedded 21,001 images and made preliminary measurements across the corpus (`01_DISCOVERY.md` §6–§7). Phase 3 aligned every usable image, and phase 4 embedded the whole research set, which spans every split (`PHASE_03` §6.2, `PHASE_04`; the shared stores hold test-row vectors, `OWNER_DECISION_PACKAGES.md` R3-D3). No step has evaluated, scored or read test identities *as test*, and the access log counts test-split reads (`PHASE_02`: 0). The plan, the pre-registration and the model card must say "never evaluated or read as test", never "never processed" (owner decision G8). |
 
 Source inconsistencies noted, not changed: [PHASE_09_RQ6](PHASE_09_RQ6.md) §12
 is a stale status list (see PHASE_10_11_PROPOSAL §3); the phase-6 and

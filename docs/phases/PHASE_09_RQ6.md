@@ -255,6 +255,12 @@ Decided on P1 Cllr_cal of F1_cal, on M.
 | Not supported | the 95 % lower bound > δ on either list |
 | Inconclusive | otherwise, or δ or Q not estimable |
 
+*Note of 2026-12-19 (not a change to §7.4).* The frozen plan
+(`src/bharatface/studies/plan_rq6.yaml`, `h6b_calibration`) defines the
+inconclusive case more widely than the table above: `inconclusive: otherwise,
+or delta or Q not estimable, or F1_final refused`. A refused F1_final therefore
+also gives "inconclusive" for H6b. The frozen plan governs.
+
 ### 7.5 Overall
 
 - **Per pipeline:** supported only if H6a and H6b are both supported; not
@@ -654,6 +660,28 @@ private folder.
 | `r0_pair.py` | host, `python -I` | after R0b: both stores agree on every field R1 compares |
 | `r0_append.py` | host, `python -I` | appends one finished attempt log to `access.log`, safely alongside other writers, with crash recovery (A112); `--verify` checks read-only that an attempt is appended (A113) |
 | `cli_rehearsal.py`, `make_world.py`, `r0-rehearsal-setup.sh` | rehearsal only | synthetic world and the real CLI with only the training configuration's bytes and pin swapped |
+
+*Note of 2026-12-19 (hardened forms).* The table writes `python -I` for the
+host tools. A135 added bytecode flags and a clean environment, which the
+`ops/r0` scripts use themselves (`PYH` in `ops/r0/common.sh`: `-I -B -X
+pycache_prefix=/proc/bf-no-pycache --check-hash-based-pycs always`). For
+`r0_pair.py` and for `r0_append.py` (append and `--verify`), run as
+`cd / && /usr/bin/env -i LC_ALL=C <repo>/.venv/bin/python -I -B -X
+pycache_prefix=/proc/bf-no-pycache --check-hash-based-pycs always
+<repo>/ops/r0/<script>.py ...`. The flags match `PYH`; the `cd / && env -i
+LC_ALL=C` wrapper is the stricter recommended form, and `r0-step.sh` itself
+runs append and `--verify` without `env -i` (its printed next-step hints omit
+it too). The pair check additionally needs the A138 decision (a draft, not yet
+in `04_DECISIONS.md`), or the A2 rule that covers it (`OWNER_DECISION_PACKAGES.md`
+A1/A2), first.
+
+*Disclosure of 2026-12-19.* `r0_mounts.py` emits one read-only `--mount` per
+training person. The pseudonymous pids therefore appear in the docker client's
+command line and in the rootless daemon's container record for the duration of
+the run. `--rm` removes the record on a normal exit; after a crash the record
+can remain outside the private folder, and `forget` does not reach it. "Kept in
+memory" in the table means not written to a file; it does not mean the pids
+are invisible to the container tooling.
 
 **Preparation (once, owner, before R0a).** `r0-step.sh` creates only the
 per-attempt folder; it requires these folders and never creates them:

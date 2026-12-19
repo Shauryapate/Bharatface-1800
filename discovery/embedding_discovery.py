@@ -8,6 +8,10 @@ results: one pretrained model, a capped sample per identity, uncleaned labels,
 no dev/test split.
 
     python discovery/embedding_discovery.py <cache_dir> <out_json>
+
+Note of 2026-12-19: this script predates the access-log and export-gate rules
+of phase 2, prints its full report to stdout, and has no repository test. Do
+not re-run it without the owner's approval.
 """
 from __future__ import annotations
 

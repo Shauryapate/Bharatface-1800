@@ -142,3 +142,11 @@ PunchGuard's own comparison with the reviewer sheets was poor on this run:
 it flagged 23 of 108 reviewer-flagged employees (recall 0.21). Most misses
 were "punch image is blur" comments (8 of 60 caught), which fits E3: its blur
 rule does not match what reviewers call blur.
+
+**Note of 2026-12-19: status of the phase-0 discovery script.**
+`discovery/embedding_discovery.py` predates the access-log and export-gate
+rules of phase 2. It prints its full report to standard output, has no
+repository test (an earlier status row saying it was "tested on synthetic data"
+is not supported), and must not be re-run without the owner's approval. The
+numbers in this document that came from it are as measured then and were not
+produced under the current rules.

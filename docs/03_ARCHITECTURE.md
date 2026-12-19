@@ -189,3 +189,19 @@ noise/clean.json == final ?  ── no ──► every study command refuses (ga
 | `studies/longitudinal.py` | P4 builder and RQ4 (fixed-effects slope, bins, rolling template) |
 | `studies/sensitivity.py` | the SFace-built clean list |
 | `cli_studies.py` | `bharatface study plan|sface-list|p4|rq1|rq2|rq4` |
+
+## Note of 2026-12-19: correction to the layout above
+
+The layout above is kept as written. It is out of date in two ways. The
+`metrics/` line says calibration (Cllr, PAV) is "planned for phase 9.1, not yet
+implemented"; it is implemented (phase 9.1, `src/bharatface/metrics` and
+`src/bharatface/fusion/`, see `phases/PHASE_09_RQ6.md` §13). The tree also
+omits packages and modules that now exist. The packages under
+`src/bharatface/` on this date are: `data`, `fusion`, `metrics`, `noise`,
+`privacy`, `protocols`, `quality`, `store`, `studies`, `vision`. Top-level
+modules include `benchmark.py`, `bench.py`, `config.py`, `errors.py`,
+`logs.py` and one CLI module per area (`cli.py`, `cli_data.py`, `cli_eval.py`,
+`cli_fusion.py`, `cli_noise.py`, `cli_quality.py`, `cli_studies.py`,
+`cli_vision.py`). Operational tools for the R0 runs are in `ops/r0/`, outside
+the package. The `gallery/` and `export/` packages listed above do not exist
+yet.

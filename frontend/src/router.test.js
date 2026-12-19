@@ -27,6 +27,11 @@ describe('routes', () => {
     expect(demo).not.toContain('volunteers');
     expect(routesForMode('private').length).toBe(ROUTES.length);
   });
+  it('hide private-only pages for a missing or unknown mode (fail closed)', () => {
+    for (const mode of [undefined, '', 'production', 'admin']) {
+      expect(routesForMode(mode).map((r) => r.id)).toEqual(routesForMode('demo').map((r) => r.id));
+    }
+  });
   it('point at real plan phases', () => {
     const ids = new Set(PHASES.map((p) => p.id));
     for (const r of ROUTES.filter((x) => x.phase)) expect(ids.has(r.phase)).toBe(true);

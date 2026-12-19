@@ -74,5 +74,6 @@ export const ROUTES = [
 ];
 
 export function routesForMode(mode) {
-  return ROUTES.filter((route) => !(mode === 'demo' && route.privateOnly));
+  // Fail closed: private-only pages appear only in an explicit private build.
+  return ROUTES.filter((route) => mode === 'private' || !route.privateOnly);
 }

@@ -22,14 +22,18 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: |
-          pip install -r requirements.lock
-          pip install --no-deps -e .
+          python3.12 -m venv .venv
+          .venv/bin/pip install -r requirements.lock
+          .venv/bin/pip install --no-deps -e .
       - name: Lint
         run: |
-          ruff check .
-          ruff format --check .
+          .venv/bin/ruff check .
+          .venv/bin/ruff format --check .
       - name: Tests
-        run: pytest -p no:cacheprovider --cov
+        # The ops/r0 runbook tests need .venv/bin/python; unexpected skips fail the job.
+        env:
+          BF_FAIL_ON_SKIP: "1"
+        run: .venv/bin/pytest -p no:cacheprovider --cov
 
   # Independent of the python job: a lint or test failure never skips it.
   # Standard library only, so no dependencies are installed.
@@ -44,6 +48,8 @@ jobs:
         env:
           PYTHONPATH: src
         run: python -m bharatface.privacy.guard --tracked
+      - name: Docs check
+        run: python3 -I tools/check_docs.py
 
   frontend:
     runs-on: ubuntu-24.04

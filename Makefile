@@ -19,7 +19,7 @@ help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
 venv: ## create the native virtualenv (editor support, quick checks)
-	python3 -m venv .venv && .venv/bin/pip install -r requirements.lock && .venv/bin/pip install --no-deps -e .
+	python3.12 -m venv .venv && .venv/bin/pip install -r requirements.lock && .venv/bin/pip install --no-deps -e .
 
 lint-native: ## ruff lint + format check, natively
 	.venv/bin/ruff check . && .venv/bin/ruff format --check .

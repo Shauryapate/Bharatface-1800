@@ -270,3 +270,17 @@ def test_export_applies_the_guard_denylist_and_never_prints_the_id(lab, tmp_path
     assert not destination.exists()
     assert real_id not in out.out + out.err
     assert real_id not in (private / "access.log").read_text()
+
+
+def test_split_refusal_and_override_through_the_cli(lab):
+    run, private = lab["run"], lab["private"]
+    run("init-private")
+    run("catalog", "build", "--quiet")
+    assert run("split")[0] == 0
+    frozen = (private / "splits.parquet").read_bytes()
+    assert run("split")[0] == 1  # refused: the split exists and is frozen
+    assert (private / "splits.parquet").read_bytes() == frozen
+    assert run("split", "--dry-run")[0] == 0  # a dry run is never refused
+    assert run("split", "--replace-frozen-split")[0] == 0
+    details = access_log.read(private)[-1]["details"]
+    assert details["replaced_frozen_split"] is True

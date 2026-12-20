@@ -166,6 +166,11 @@ def _add_data_commands(sub) -> None:
 
     split = sub.add_parser("split", help="assign identities to train/val/test")
     split.add_argument("--dry-run", action="store_true", help="report without writing")
+    split.add_argument(
+        "--replace-frozen-split",
+        action="store_true",
+        help="replace an existing (frozen) split file; needs a decision row first",
+    )
     split.set_defaults(func=cli_data.cmd_split)
 
     research = sub.add_parser("research-set", help="select the experiment subset")

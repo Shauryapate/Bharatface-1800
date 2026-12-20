@@ -278,11 +278,12 @@ def cmd_split(settings: Settings, args: Namespace) -> int:
             "a split file already exists and is frozen; replacing it changes every later "
             "result. Repeat with --replace-frozen-split only if that is intended"
         )
-    if (
+    replacing = bool(
         not args.dry_run
         and (private_root / splits.SPLITS_FILE).exists()
         and getattr(args, "replace_frozen_split", False)
-    ):
+    )
+    if replacing:
         print(
             "warning: replacing the frozen split file; every later result changes", file=sys.stderr
         )
@@ -300,7 +301,13 @@ def cmd_split(settings: Settings, args: Namespace) -> int:
     if not args.dry_run:
         size = splits.write(private_root, splits.table(assignment, pseud))
     access_log.record(
-        private_root, "split", details={"identities": summary.identities, "dry_run": args.dry_run}
+        private_root,
+        "split",
+        details={
+            "identities": summary.identities,
+            "dry_run": args.dry_run,
+            "replaced_frozen_split": replacing,
+        },
     )
     payload = summary.as_dict()
     payload["written_bytes"] = None if args.dry_run else size

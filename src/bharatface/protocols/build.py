@@ -213,6 +213,13 @@ def build(
     if meta_file.is_file():
         previous = json.loads(meta_file.read_text())
         if previous.get("hashes") == hashes:
+            if variant != "raw":
+                # tables are the same, but the exclusion list may have moved on
+                # (provisional -> final, or a change that touches only other splits)
+                previous["exclusions"] = _exclusions_block(
+                    catalog, research, splits, split, exclusions, exclusions_meta
+                )
+                _write_meta(meta_file, previous)
             return {**previous, "unchanged": True}
         if variant == "raw":
             raise ProtocolError(
@@ -236,20 +243,35 @@ def build(
         "counts": {name: _counts(name, table) for name, table in tables.items()},
     }
     if variant != "raw":
-        meta["exclusions"] = {
-            "sha256": (exclusions_meta or {}).get("exclusions_sha256"),
-            "status": (exclusions_meta or {}).get("status"),
-            "photos_removed_from_split": sum(
-                1
-                for i in split_images(catalog, research, splits, split)
-                if i.image_id in exclusions
-            ),
-        }
+        meta["exclusions"] = _exclusions_block(
+            catalog, research, splits, split, exclusions, exclusions_meta
+        )
+    _write_meta(meta_file, meta)
+    return {**meta, "unchanged": False}
+
+
+def _exclusions_block(
+    catalog: pa.Table,
+    research: pa.Table,
+    splits: pa.Table,
+    split: str,
+    exclusions: set[str],
+    exclusions_meta: dict[str, Any] | None,
+) -> dict[str, Any]:
+    return {
+        "sha256": (exclusions_meta or {}).get("exclusions_sha256"),
+        "status": (exclusions_meta or {}).get("status"),
+        "photos_removed_from_split": sum(
+            1 for i in split_images(catalog, research, splits, split) if i.image_id in exclusions
+        ),
+    }
+
+
+def _write_meta(meta_file: Path, meta: dict[str, Any]) -> None:
     tmp = meta_file.with_name("meta.json.tmp")
     tmp.write_text(json.dumps(meta, indent=2, sort_keys=True))
     tmp.replace(meta_file)
     meta_file.chmod(0o600)
-    return {**meta, "unchanged": False}
 
 
 def load(

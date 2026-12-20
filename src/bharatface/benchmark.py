@@ -42,6 +42,7 @@ from .errors import BharatFaceError
 from .metrics import bootstrap
 from .metrics import identification as ident
 from .metrics.verification import DEFAULT_TARGETS, VerificationData
+from .noise import clean
 from .protocols import build as protocols
 from .store import embeddings as store
 from .vision.embed import RECOGNIZERS
@@ -373,6 +374,13 @@ def run(
     """Evaluate and write ``runs/<run>/metrics.json`` + ``report.md``. Returns (run, metrics)."""
     protocols.check_split(split)
     tables, proto_meta = protocols.load(private_root, split, variant)
+    if variant != "raw":
+        _, current = clean.read_exclusions(private_root, clean.EXCLUSION_DIRS[variant])
+        used = proto_meta.get("exclusions") or {}
+        if used.get("sha256") != current.get("exclusions_sha256"):
+            raise BenchmarkError(
+                f"the {variant} lists were built from an older exclusion list; rebuild them"
+            )
     stores = {}
     for name in pipelines:
         model, crops = parse_pipeline(name)

@@ -10,7 +10,7 @@ registration mismatch               the whole identity: which photos are the
                                     real person is unknown
 two photos that disagree            both photos, for the same reason
 same person under two pseudonyms    the identity with fewer photos (ties: the
-                                    larger pid), so the pair cannot appear as
+                                    smaller pid), so the pair cannot appear as
                                     an "impostor" comparison
 near-identical photo in two folders both copies: which folder is right is
                                     unknown

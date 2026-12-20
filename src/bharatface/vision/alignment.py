@@ -179,7 +179,7 @@ def check_meta(directory: Path, meta: dict[str, Any]) -> None:
         file.write_text(json.dumps(meta, indent=2, sort_keys=True))
         return
     previous = json.loads(file.read_text())
-    for key in ("chunk_size", "items", "manifest_hash", "scrfd_sha256"):
+    for key in ("chunk_size", "items", "manifest_hash", "scrfd_sha256", "yunet"):
         if previous.get(key) != meta.get(key):
             raise AlignmentError(
                 f"stage was started with a different '{key}'; refusing to mix layouts "

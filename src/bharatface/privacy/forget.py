@@ -553,6 +553,21 @@ def _leftovers(tree: _Tree, event_id: str | None = None) -> list[tuple[tuple[str
     return out
 
 
+def _stray_tmp(tree: _Tree) -> list[tuple[tuple[str, ...], str]]:
+    """``*.tmp`` files left by interrupted writers (not erasure staging, not embedding stores)."""
+    stores = set(_store_dirs(tree))
+    out = []
+    for d in _staging_dirs(tree):
+        if d in stores:
+            continue  # A111 already reports a .tmp file in an embedding store
+        for name in tree.names(d):
+            if name.endswith(".tmp") and not _STAGED_NAME.fullmatch(name):
+                st = tree.lstat(d, name)
+                if st is not None and not stat.S_ISDIR(st.st_mode):
+                    out.append((d, name))
+    return out
+
+
 def _without(table: pa.Table, column: str, pid: str) -> tuple[int, pa.Table]:
     if column not in table.column_names:
         return 0, table
@@ -692,6 +707,16 @@ def _preflight(
         tree.problem(
             f"{_label((*d, name))} was staged by the interrupted erasure {event};"
             " remove it with remove_staged (A118)"
+        )
+    # A writer killed between write and rename leaves a full copy (catalog.tmp,
+    # P1.parquet.tmp, ...) that still holds the person's rows and that erasure does not
+    # rewrite. Refuse while any exists; the erasure's own staged files are reported above.
+    strays = _stray_tmp(tree)
+    if strays:
+        tree.problem(
+            f"{len(strays)} interrupted-writer .tmp file(s) may still hold rows: "
+            + ", ".join(_label((*d, n)) for d, n in strays)
+            + "; remove or finish that write, then run forget again"
         )
     if tree.problems:
         also = f". A111 also reports: {'; '.join(a111)}" if a111 else ""
@@ -886,6 +911,22 @@ def forget(private_root: Path, pid: str, *, confirm: bool = False) -> ForgetResu
     finally:
         tree.close()
     return result
+
+
+def pid_present(private_root: Path, pid: str) -> bool:
+    """Read-only: would erasing this pid remove any row or folder? Nothing is written or logged."""
+    validate_pid(pid)
+    private_root = private_root.resolve()
+    if not private_root.is_dir():
+        raise FileNotFoundError("private root does not exist")
+    tree = _Tree(private_root)
+    try:
+        tree.lock()
+        result = ForgetResult(event_id="", dry_run=True)
+        _preflight(tree, pid, result, confirm=False, a111=r0_blockers(private_root))
+    finally:
+        tree.close()
+    return result.total_rows > 0 or result.files_removed > 0 or result.directories_removed > 0
 
 
 def remove_staged(private_root: Path, event_id: str, *, confirm: bool = False) -> list[str]:

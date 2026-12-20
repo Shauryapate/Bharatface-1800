@@ -245,3 +245,28 @@ def test_catalog_check_through_the_cli(lab):
     assert code == 0
     assert payload["problems"] == 0
     assert payload["overall"] == "note"  # the synthetic identities without registration
+
+
+def test_export_applies_the_guard_denylist_and_never_prints_the_id(lab, tmp_path, capsys):
+    import hashlib
+    import hmac
+
+    run, private = lab["run"], lab["private"]
+    run("init-private")
+    secrets = private / "secrets"
+    secrets.mkdir(exist_ok=True)
+    key, real_id = b"synthetic-test-key", "48151623"
+    (secrets / "id_hmac.key").write_bytes(key)
+    (secrets / "id_denylist.txt").write_text(
+        hmac.new(key, real_id.encode(), hashlib.sha256).hexdigest() + "\n"
+    )
+    source, destination = tmp_path / "out", tmp_path / "public"
+    source.mkdir()
+    (source / "notes.md").write_text(f"see employee {real_id}\n")
+    code = main(["export", str(source), str(destination)])
+    out = capsys.readouterr()
+    payload = json.loads(out.out)
+    assert code == 1 and payload["denylist_check"] == "applied"
+    assert not destination.exists()
+    assert real_id not in out.out + out.err
+    assert real_id not in (private / "access.log").read_text()

@@ -56,8 +56,10 @@ def _safe_read(archive: zipfile.ZipFile, name: str) -> bytes:
     if info.file_size > MAX_XML_BYTES:
         raise SheetError(f"{name} expands to more than {MAX_XML_BYTES} bytes")
     data = archive.read(name)
-    head = data[:4096].upper()
-    if any(marker in head for marker in DTD_MARKERS):
+    if not data.lstrip(b"\xef\xbb\xbf").lstrip(b" \t\r\n").startswith(b"<") or b"\x00" in data[:64]:
+        raise SheetError(f"{name} is not ASCII/UTF-8 XML; refusing to parse")
+    upper = data.upper()  # the whole document: padding must not hide a DTD
+    if any(marker in upper for marker in DTD_MARKERS):
         raise SheetError(f"{name} declares a DTD or entities; refusing to parse")
     return data
 

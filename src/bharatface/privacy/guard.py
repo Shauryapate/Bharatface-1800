@@ -105,6 +105,42 @@ ID_TOKEN = re.compile(r"(?<!\d)(?<!\d\.)\d{5,8}(?!\d)(?!\.\d)")
 # still treated as measurements, not ids.
 ID_AS_FLOAT = re.compile(r"(?<!\d)(?<!\d\.)(\d{5,8})\.0+(?!\d)")
 
+# An image embedded in text (notebook, HTML, SVG, Markdown): a data: URI or a long base64 run.
+EMBEDDED_IMAGE = re.compile(r"data:" + r'image/|"image/(?:png|jpe?g|gif|webp)"\s*:', re.IGNORECASE)
+# Base64 (standard or URL-safe), possibly wrapped at 76 columns or split by a literal "\\n".
+BASE64_WRAP = re.compile(r"(?<=[A-Za-z0-9+/=_-])(?:\r?\n|\\n)(?=[A-Za-z0-9+/_-])")
+LONG_BASE64 = re.compile(r"[A-Za-z0-9+/_-]{1000,}={0,2}")
+# An absolute home-folder path names the machine's user. Obvious placeholders are fine.
+HOME_PATH = re.compile(r"(?<![\w.~-])(?:\\?/)home(?:\\?/)([A-Za-z0-9_.-]+)(?![A-Za-z0-9_.-])")
+SYNTHETIC_HOMES = frozenset(
+    {
+        "user",
+        "username",
+        "name",
+        "you",
+        "me",
+        "someone",
+        "example",
+        "test",
+        "alice",
+        "bob",
+        "runner",
+    }
+)
+# Only a real absolute path: "~/bharatface-private" and "$HOME/bharatface-private" are the
+# documented placeholders and stay allowed.
+PRIVATE_ROOT_PATH = re.compile(r"(?:^|[\s'\"=:(])/(?:[\w.-]+/)*bharatface-private\b", re.MULTILINE)
+
+
+def _has_long_base64(text: str) -> bool:
+    """A 1000+ character base64 run (line wraps ignored); rulers of - or _ do not."""
+    for m in LONG_BASE64.finditer(BASE64_WRAP.sub("", text)):
+        run = m.group(0)
+        if set(run) - set("-_="):
+            return True
+    return False
+
+
 ALLOWLIST_FILE = ".privacy-allowlist"
 DENYLIST_KEY = "secrets/id_hmac.key"
 DENYLIST_DIGESTS = "secrets/id_denylist.txt"
@@ -200,6 +236,12 @@ def check_file(
         text = data.decode("utf-8", errors="ignore")
         if IMAGE_NAME.search(text) or IMAGE_NAME.search(rel_path):
             rules.append("dataset image filename in content or path")
+        if EMBEDDED_IMAGE.search(text) or _has_long_base64(text):
+            rules.append("embedded image (data:image or long base64 run)")
+        if any(m.group(1).lower() not in SYNTHETIC_HOMES for m in HOME_PATH.finditer(text)):
+            rules.append("absolute home-folder path")
+        if PRIVATE_ROOT_PATH.search(text):
+            rules.append("private-root path")
         if denylist and (denylist.contains_known_id(text) or denylist.contains_known_id(rel_path)):
             rules.append("known employee ID (value not shown)")
     return rules
@@ -231,6 +273,52 @@ def iter_tracked(repo_root: Path) -> Iterable[tuple[str, bytes]]:
         file = repo_root / rel
         if file.is_file():
             yield rel, file.read_bytes()
+
+
+SCISSORS = "# ------------------------ >8 ------------------------"
+
+
+def _message_text(raw: bytes) -> bytes:
+    """The commit message proper: no '#' comment lines, nothing below the scissors line."""
+    lines: list[str] = []
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if line.startswith(SCISSORS):
+            break
+        if not line.startswith("#"):
+            lines.append(line)
+    return "\n".join(lines).encode()
+
+
+def iter_ref(repo_root: Path, ref: str) -> Iterable[tuple[str, bytes]]:
+    """Every blob reachable from ``ref`` (all of its history), with the path it had."""
+    listing = _git(repo_root, "rev-list", "--objects", ref).decode("utf-8", errors="replace")
+    paths: dict[str, str] = {}
+    for line in listing.splitlines():
+        sha, _, rel = line.partition(" ")
+        if rel:
+            paths.setdefault(sha, rel)
+    if not paths:
+        return
+    # One process for all objects: --batch prints "<sha> <type> <size>" then the content.
+    proc = subprocess.Popen(
+        ["git", "-C", str(repo_root), "cat-file", "--batch"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    assert proc.stdin and proc.stdout
+    try:
+        for sha, rel in paths.items():
+            proc.stdin.write(sha.encode() + b"\n")
+            proc.stdin.flush()
+            _, kind, size = proc.stdout.readline().split()
+            body = proc.stdout.read(int(size))
+            proc.stdout.read(1)
+            if kind == b"blob":
+                yield rel, body
+    finally:
+        proc.stdin.close()
+        proc.stdout.close()
+        proc.wait()
 
 
 TREE_SKIP = frozenset(
@@ -273,17 +361,22 @@ def run(
     private_root: Path | None,
     max_bytes: int = MAX_BYTES_DEFAULT,
     out=None,
+    require_denylist: bool = False,
 ) -> int:
     out = out or sys.stdout
     allowlist = load_allowlist(repo_root)
     denylist = IdDenylist.load(private_root) if private_root else None
     counter = [0]
     findings: list[Finding] = []
+    seen: set[Finding] = set()
     checked = 0
     for rel, data in files:
         checked += 1
         for rule in check_file(rel, data, allowlist, denylist, max_bytes):
-            findings.append(Finding(_display_path(rel, denylist, counter), rule))
+            finding = Finding(_display_path(rel, denylist, counter), rule)
+            if finding not in seen:  # a blob in many commits is reported once
+                seen.add(finding)
+                findings.append(finding)
 
     for finding in findings:
         print(f"BLOCKED  {finding.path}  -- {finding.rule}", file=out)
@@ -293,6 +386,13 @@ def run(
         f"privacy guard {verdict}: {checked} file(s) checked, {len(findings)} finding(s); {status}",
         file=out,
     )
+    if not denylist:
+        print(
+            "WARNING: ID denylist not configured; the employee-ID check did NOT run",
+            file=out,
+        )
+        if require_denylist:
+            return 1
     return 1 if findings else 0
 
 
@@ -302,8 +402,13 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--staged", action="store_true", help="check files staged for commit")
     mode.add_argument("--tracked", action="store_true", help="check every file tracked by Git")
     mode.add_argument("--tree", action="store_true", help="walk the folder (no Git needed)")
+    mode.add_argument("--ref", help="check every blob reachable from this Git ref (all history)")
+    mode.add_argument("--message-file", help="check a commit message file (for a commit-msg hook)")
     mode.add_argument("--paths", nargs="+", help="check these files")
     parser.add_argument("--repo", default=".", help="repository root (default: current folder)")
+    parser.add_argument(
+        "--require-denylist", action="store_true", help="fail when the ID denylist is missing (CI)"
+    )
     parser.add_argument("--max-bytes", type=int, default=MAX_BYTES_DEFAULT)
     args = parser.parse_args(argv)
 
@@ -315,6 +420,10 @@ def main(argv: list[str] | None = None) -> int:
             files = iter_staged(repo_root)
         elif args.tracked:
             files = iter_tracked(repo_root)
+        elif args.ref:
+            files = iter_ref(repo_root, args.ref)
+        elif args.message_file:
+            files = [("COMMIT_MESSAGE", _message_text(Path(args.message_file).read_bytes()))]
         elif args.tree:
             files = iter_tree(repo_root)
         else:
@@ -322,7 +431,9 @@ def main(argv: list[str] | None = None) -> int:
                 (Path(p).resolve().relative_to(repo_root).as_posix(), Path(p).read_bytes())
                 for p in args.paths
             )
-        return run(files, repo_root, private_root, args.max_bytes)
+        return run(
+            files, repo_root, private_root, args.max_bytes, require_denylist=args.require_denylist
+        )
     except (subprocess.CalledProcessError, OSError, ValueError) as exc:
         print(f"privacy guard ERROR: {type(exc).__name__}; refusing to pass", file=sys.stderr)
         return 2

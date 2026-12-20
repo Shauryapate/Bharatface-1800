@@ -33,7 +33,7 @@ from .data import (
     research_set,
     splits,
 )
-from .privacy import access_log, export, forget
+from .privacy import access_log, export, forget, guard
 
 PRIVATE_SUBDIRS = (
     "secrets",
@@ -269,6 +269,23 @@ def cmd_inspect_folders(settings: Settings, args: Namespace) -> int:
 
 def cmd_split(settings: Settings, args: Namespace) -> int:
     private_root = _private_root(settings)
+    if (
+        not args.dry_run
+        and (private_root / splits.SPLITS_FILE).exists()
+        and not getattr(args, "replace_frozen_split", False)
+    ):
+        return _fail(
+            "a split file already exists and is frozen; replacing it changes every later "
+            "result. Repeat with --replace-frozen-split only if that is intended"
+        )
+    if (
+        not args.dry_run
+        and (private_root / splits.SPLITS_FILE).exists()
+        and getattr(args, "replace_frozen_split", False)
+    ):
+        print(
+            "warning: replacing the frozen split file; every later result changes", file=sys.stderr
+        )
     identities = catalog.read_identities(private_root)
     pseud = pseudonymise.Pseudonymiser.from_private_root(private_root)
     pairs = list(
@@ -357,7 +374,10 @@ def cmd_export(settings: Settings, args: Namespace) -> int:
         return _fail("export source is not a directory")
     known = _known_ids(private_root)
     check = "applied" if known is not None else "skipped: no catalogue"
-    result = export.export(source, destination, known)
+    # The guard's keyed denylist also checks content and paths for real ids (audit c08).
+    denylist = guard.IdDenylist.load(private_root)
+    denylist_check = "applied" if denylist is not None else "skipped: no denylist"
+    result = export.export(source, destination, known, denylist)
     access_log.record(
         private_root,
         "export",
@@ -365,11 +385,12 @@ def cmd_export(settings: Settings, args: Namespace) -> int:
             "allowed": len(result.allowed),
             "refused": len(result.refused),
             "known_id_check": check,
+            "denylist_check": denylist_check,
         },
     )
     # File names are printed because they are the caller's own export folder,
     # and the gate has already refused any name containing an identifier.
-    _emit({**result.as_dict(), "known_id_check": check})
+    _emit({**result.as_dict(), "known_id_check": check, "denylist_check": denylist_check})
     return 0 if result.ok else 1
 
 
@@ -377,7 +398,18 @@ def cmd_forget(settings: Settings, args: Namespace) -> int:
     private_root = _private_root(settings)
     if args.employee_id:
         pseud = pseudonymise.Pseudonymiser.from_private_root(private_root, create=False)
-        pid = pseud.pid(args.employee_id)
+        employee_id = qa_labels.normalise_id(str(args.employee_id))
+        if employee_id is None:
+            return _fail("--employee-id must be a numeric employee id")
+        pid = pseud.pid(employee_id)
+        if not forget.pid_present(private_root, pid):
+            # The id is not echoed back. --pid stays a no-op for an unknown pid so
+            # that re-running an interrupted erasure (A118) still works.
+            return _fail(
+                "no rows or folders match that employee id; nothing was erased or logged. "
+                "If this follows an interrupted or unlogged erasure (A118), ask the owner "
+                "to run it with --pid"
+            )
     else:
         pid = args.pid
     if not pid:

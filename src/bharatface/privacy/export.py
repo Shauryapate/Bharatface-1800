@@ -15,6 +15,11 @@ binary are refused by extension *and* by content sniffing, so renaming
 Every integer in a column whose name counts identities is checked, and a value
 between 1 and 9 refuses the file. Zero is allowed — it names nobody.
 
+**Names.** Every component of the relative path (folders as well as the file
+name) is checked like a file name. A path with an identifier in it is refused
+and shown as ``<redacted path N>``, never in full. So is a file refused for
+its type or binary content.
+
 **Identifiers.** A JSON key or CSV column named exactly like a per-person or
 per-photo id column (``pid``, ``image_id`` ...) refuses the file, whatever it
 holds. Given the catalogue's ids, any hex run of 8 to 16 characters that is a
@@ -34,7 +39,9 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
+
+import yaml
 
 ALLOWED_SUFFIXES = frozenset({".json", ".csv", ".md", ".txt", ".yaml", ".yml"})
 MIN_GROUP = 10
@@ -51,6 +58,9 @@ IDENTITY_COUNT_KEYS = re.compile(
 )
 
 ID_LIKE = re.compile(r"(?<!\d)\d{4,12}(?!\d)")
+# Folder names carry run timestamps ("study-rq3-val-2026-12-19T10-11-12"); the
+# timestamp is removed from a folder name before the id-like check.
+RUN_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}")
 
 # Column and key names that hold one person's or one photo's id.
 IDENTIFIER_KEYS = frozenset({"pid", "pid_a", "pid_b", "image_id", "image_a", "image_b"})
@@ -61,6 +71,26 @@ IDENTIFIER_KEYS = frozenset({"pid", "pid_a", "pid_b", "image_id", "image_a", "im
 KNOWN_PREFIX = 8
 HEX_RUN = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{8,16}(?![0-9a-fA-F])")
 IMAGE_NAME = re.compile(r"(?:punch_photo|profile)_\d{10,}_\d{3,}", re.I)
+
+# Free text (.md, .txt): a people word next to a bare integer 1..9, either way
+# round ("n_identities: 4", "| identities | 4 |", "3 people"). Not "10", "<10", "3.5".
+_PEOPLE_WORD = (
+    r"(?<![A-Za-z])(?:identit(?:y|ies)|persons?|people|subjects?|employees?|pids?|ids)(?![A-Za-z])"
+)
+_SMALL_INT = r"(?<![\d.])0*[1-9](?:\.0+)?(?!\d|\.\d)"
+PEOPLE_THEN_SMALL = re.compile(
+    _PEOPLE_WORD + r"(?:_(?:count|total|num|n))?[\s:=|*`_()\[\]\-]{0,8}" + _SMALL_INT, re.I
+)
+SMALL_THEN_PEOPLE = re.compile(
+    _SMALL_INT + r"[\s*`_]{0,2}(?:of(?:\s+the)?\s+)?" + _PEOPLE_WORD, re.I
+)
+TABLE_SEPARATOR = re.compile(r"\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*")
+
+
+class IdDenylistLike(Protocol):
+    """The guard's keyed real-id denylist (``guard.IdDenylist``), for matching only."""
+
+    def contains_known_id(self, text: str) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -122,6 +152,11 @@ def counts_people(key: str) -> bool:
     return bool(IDENTITY_COUNT_KEYS.search(key))
 
 
+def _printable(text: str) -> str:
+    """``text`` without a BOM, zero-width or other non-printing characters."""
+    return "".join(ch for ch in text if ch.isprintable())
+
+
 def _as_number(value: Any) -> int | float | None:
     """The numeric value of a count field, or None if it is not a number.
 
@@ -134,7 +169,7 @@ def _as_number(value: Any) -> int | float | None:
     if isinstance(value, int | float):
         return value
     if isinstance(value, str):
-        text = value.strip()
+        text = _printable(value).strip()
         if NUMERIC_TEXT.fullmatch(text):
             return float(text)
     return None
@@ -149,107 +184,206 @@ def _small_group_values(numbers: Iterable[Any]) -> bool:
     return False
 
 
+def _small_group(key: str) -> str:
+    return f"group smaller than {MIN_GROUP} identities in '{key}'"
+
+
+def _walk(node: Any, key: str | None, counting: str | None) -> str | None:
+    """Refuse an identifier key, or a small count anywhere below a people key."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            k = _printable(str(k))
+            if k.strip().lower() in IDENTIFIER_KEYS:
+                return f"identifier key '{k.strip().lower()}'"
+            found = _walk(v, k, k if counts_people(k) else counting)
+            if found:
+                return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _walk(item, key, counting)
+            if found:
+                return found
+    elif counting and _small_group_values([node]):
+        return _small_group(counting)
+    return None
+
+
 def _check_json(text: str) -> str | None:
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
         return "not valid JSON"
-
-    def walk(node: Any, key: str | None) -> str | None:
-        if isinstance(node, dict):
-            for k, v in node.items():
-                k = str(k)
-                if k.strip().lower() in IDENTIFIER_KEYS:
-                    return f"identifier key '{k.strip().lower()}'"
-                found = walk(v, k)
-                if found:
-                    return found
-        elif isinstance(node, list):
-            if key and counts_people(key) and _small_group_values(node):
-                return f"group smaller than {MIN_GROUP} identities in '{key}'"
-            for item in node:
-                found = walk(item, key)
-                if found:
-                    return found
-        elif key and counts_people(key) and _small_group_values([node]):
-            return f"group smaller than {MIN_GROUP} identities in '{key}'"
-        return None
-
-    return walk(data, None)
+    return _walk(data, None, None)
 
 
-def _check_csv(text: str) -> str | None:
-    reader = csv.DictReader(io.StringIO(text))
-    if not reader.fieldnames:
-        return None
-    for name in reader.fieldnames:
-        if name and name.strip().lower() in IDENTIFIER_KEYS:
-            return f"identifier column '{name.strip().lower()}'"
-    guarded = [name for name in reader.fieldnames if name and counts_people(name)]
-    for row in reader:
-        for name in guarded:
-            if _small_group_values([row.get(name)]):
+def _check_yaml(text: str) -> str | None:
+    try:
+        # Aliases can recurse or blow up exponentially; the gate refuses them.
+        if any(isinstance(e, yaml.AliasEvent) for e in yaml.parse(text)):
+            return "YAML aliases are not allowed"
+        documents = list(yaml.safe_load_all(text))
+    except yaml.YAMLError:
+        return "not valid YAML"
+    except RecursionError:
+        return "too deeply nested"
+    return _walk(documents, None, None)
+
+
+def _check_table(header: Sequence[str], rows: Iterable[Sequence[str]]) -> str | None:
+    names = [_printable(name).strip().lower() for name in header]
+    for name in names:
+        if name in IDENTIFIER_KEYS:
+            return f"identifier column '{name}'"
+    guarded = [(i, name) for i, name in enumerate(names) if counts_people(name)]
+    for row in rows:
+        for i, name in guarded:
+            if i < len(row) and _small_group_values([row[i]]):
                 return f"group smaller than {MIN_GROUP} identities in column '{name}'"
     return None
 
 
-def check_file(path: Path, data: bytes, known: KnownIds | None = None) -> list[str]:
-    """Return the rules this file breaks. Empty list means it may be exported."""
+def _check_csv(text: str) -> str | None:
+    rows = list(csv.reader(io.StringIO(text)))
+    if not rows:
+        return None
+    return _check_table(rows[0], rows[1:])
+
+
+def _cells(line: str) -> list[str]:
+    cells = line.strip().strip("|").split("|")
+    return [cell.strip() for cell in cells]
+
+
+def _check_text(text: str) -> str | None:
+    """Markdown or plain text: pipe tables, then people words next to small numbers."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if i and "|" in lines[i - 1] and TABLE_SEPARATOR.fullmatch(line) and "|" in line:
+            end = i + 1
+            while end < len(lines) and "|" in lines[end]:
+                end += 1
+            found = _check_table(_cells(lines[i - 1]), [_cells(r) for r in lines[i + 1 : end]])
+            if found:
+                return found
+    for line in lines:
+        if PEOPLE_THEN_SMALL.search(line) or SMALL_THEN_PEOPLE.search(line):
+            return f"group smaller than {MIN_GROUP} identities in a line of text"
+    return None
+
+
+def _name_rules(parts: Sequence[str], known: KnownIds | None, denylist: Any) -> list[str]:
+    """Rules broken by the path itself: every component, folders included."""
+    joined = "/".join(parts)
+    rules: list[str] = []
+    if IMAGE_NAME.search(joined):
+        rules.append("dataset image filename in content or name")
+    if ID_LIKE.search(parts[-1]) or ID_LIKE.search(RUN_TIMESTAMP.sub("", "/".join(parts[:-1]))):
+        rules.append("identifier-like number in the file name or a folder name")
+    if (known is not None and known.found_in(joined)) or (
+        denylist is not None and denylist.contains_known_id(joined)
+    ):
+        rules.append("known identifier in content or name")
+    return rules
+
+
+def check_file(
+    path: Path,
+    data: bytes,
+    known: KnownIds | None = None,
+    denylist: IdDenylistLike | None = None,
+    rel: Path | None = None,
+) -> list[str]:
+    """Return the rules this file breaks. Empty list means it may be exported.
+
+    ``rel`` is the path below the export root; every component of it is checked.
+    Without it only the file name is. ``denylist`` is the guard's keyed real-id
+    denylist, applied to the content and the path. No rule names a value.
+    """
     rules: list[str] = []
     suffix = path.suffix.lower()
     if suffix not in ALLOWED_SUFFIXES:
-        rules.append(f"file type '{suffix or path.name}' is not an aggregate format")
+        shown = suffix if re.fullmatch(r"\.[a-z][a-z0-9]{0,5}", suffix) else "(unrecognised)"
+        rules.append(f"file type '{shown}' is not an aggregate format")
     if len(data) > MAX_BYTES:
         rules.append(f"larger than {MAX_BYTES} bytes")
     if b"\x00" in data[:8192]:
         rules.append("binary content")
         return rules
 
-    text = data.decode("utf-8", errors="replace")
-    if IMAGE_NAME.search(text) or IMAGE_NAME.search(path.name):
+    text = data.decode("utf-8-sig", errors="replace")
+    if IMAGE_NAME.search(text):
         rules.append("dataset image filename in content or name")
-    if ID_LIKE.search(path.name):
-        rules.append("identifier-like number in the file name")
-    if known is not None and (known.found_in(text) or known.found_in(path.name)):
+    if known is not None and known.found_in(text):
         rules.append("known identifier in content or name")
+    if denylist is not None and denylist.contains_known_id(text):
+        rules.append("known identifier in content or name")
+    for rule in _name_rules((rel or Path(path.name)).parts, known, denylist):
+        rules.append(rule)
+    rules = list(dict.fromkeys(rules))
 
+    found = None
     if suffix == ".json":
         found = _check_json(text)
-        if found:
-            rules.append(found)
+    elif suffix in (".yaml", ".yml"):
+        found = _check_yaml(text)
     elif suffix == ".csv":
         found = _check_csv(text)
-        if found:
-            rules.append(found)
+    elif suffix in (".md", ".txt"):
+        found = _check_text(text)
+    if found:
+        rules.append(found)
     return rules
 
 
-def gate(files: Sequence[Path], root: Path, known: KnownIds | None = None) -> ExportResult:
+def gate(
+    files: Sequence[Path],
+    root: Path,
+    known: KnownIds | None = None,
+    denylist: IdDenylistLike | None = None,
+) -> ExportResult:
     allowed: list[str] = []
     refused: list[Refusal] = []
-    for file in files:
-        rel = file.relative_to(root).as_posix() if file.is_relative_to(root) else file.name
+    for n, file in enumerate(files, 1):
+        rel_path = file.relative_to(root) if file.is_relative_to(root) else Path(file.name)
+        rel = rel_path.as_posix()
+        # A refused path is never shown in full: not for an identifier in it
+        # (folders included), nor for a disallowed type or binary content.
+        redacted = f"<redacted path {n}>"
+        hidden = file.suffix.lower() not in ALLOWED_SUFFIXES or bool(
+            _name_rules(rel_path.parts, known, denylist)
+        )
+        if file.is_symlink():
+            refused.append(Refusal(redacted if hidden else rel, "symbolic link"))
+            continue
         try:
             data = file.read_bytes()
         except OSError:
-            refused.append(Refusal(rel, "unreadable"))
+            refused.append(Refusal(redacted if hidden else rel, "unreadable"))
             continue
-        rules = check_file(file, data, known)
+        rules = check_file(file, data, known, denylist, rel_path)
+        shown = redacted if hidden or "binary content" in rules else rel
         if rules:
-            refused.extend(Refusal(rel, rule) for rule in rules)
+            refused.extend(Refusal(shown, rule) for rule in rules)
         else:
             allowed.append(rel)
     return ExportResult(allowed=sorted(allowed), refused=refused)
 
 
-def export(source: Path, destination: Path, known: KnownIds | None = None) -> ExportResult:
+def export(
+    source: Path,
+    destination: Path,
+    known: KnownIds | None = None,
+    denylist: IdDenylistLike | None = None,
+) -> ExportResult:
     """Copy allow-listed files from ``source`` to ``destination``.
 
     Nothing is copied unless **every** file passes: a partial export is how a
     forbidden file ends up outside by accident.
     """
-    files = sorted(p for p in source.rglob("*") if p.is_file())
-    result = gate(files, source, known)
+    # Symbolic links are listed so the gate refuses them: a link would be read
+    # through to its target, which may lie outside the folder being exported.
+    files = sorted(p for p in source.rglob("*") if p.is_symlink() or p.is_file())
+    result = gate(files, source, known, denylist)
     if not result.ok:
         return result
     destination.mkdir(parents=True, exist_ok=True)

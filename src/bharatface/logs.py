@@ -15,6 +15,10 @@ from collections.abc import Iterable
 from pathlib import Path
 
 IMAGE_NAME = re.compile(r"(?:punch_photo|profile)_\d+_\d+\.(?:jpe?g|png)", re.IGNORECASE)
+# An identity folder is a 3-12 digit employee id; the folder above it is a batch name.
+ID_COMPONENT = re.compile(r"(?<=[/\\])\d{3,12}(?![\w-])")
+# The batch name is hidden when an id folder sits below it (the id is what makes it identifying).
+DATASET_BATCH = re.compile(r"(<DATASET>[/\\])[^/\\\s'\"]+(?=[/\\]<ID>)")
 
 
 class RedactingFilter(logging.Filter):
@@ -29,6 +33,8 @@ class RedactingFilter(logging.Filter):
     def redact(self, text: str) -> str:
         for src, dst in self._pairs:
             text = text.replace(src, dst)
+        text = ID_COMPONENT.sub("<ID>", text)
+        text = DATASET_BATCH.sub(r"\1<BATCH>", text)
         return IMAGE_NAME.sub("<IMAGE_FILE>", text)
 
     def filter(self, record: logging.LogRecord) -> bool:

@@ -28,8 +28,29 @@ from ..errors import BharatFaceError
 LOG_FILE = "access.log"
 
 # Values that must never appear in a log line, whatever a caller passes.
-FORBIDDEN_KEYS = {"pid", "pids", "employee_id", "employee_ids", "path", "paths", "rel_path", "id"}
+FORBIDDEN_KEYS = {
+    "pid",
+    "pids",
+    "pid_a",
+    "pid_b",
+    "employee_id",
+    "employee_ids",
+    "path",
+    "paths",
+    "rel_path",
+    "id",
+    "image_id",
+    "image_ids",
+    "image_a",
+    "image_b",
+}
 ID_LIKE = re.compile(r"(?<!\d)\d{4,12}(?!\d)")
+# A pseudonymous id (hex digest prefix). Event ids use non-hex letters, so they pass.
+HEX_ID = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{8,}(?![0-9a-fA-F])")
+
+
+def _risky(text: str) -> bool:
+    return len(text) > 120 or "/" in text or bool(ID_LIKE.search(text) or HEX_ID.search(text))
 
 
 class AccessLogError(BharatFaceError):
@@ -42,11 +63,14 @@ def _scrub(value: Any) -> Any:
         return value
     if isinstance(value, str):
         # A free-form string may carry a path or an id; keep only short labels.
-        if len(value) > 120 or "/" in value or ID_LIKE.search(value):
+        if _risky(value):
             return "<redacted>"
         return value
     if isinstance(value, Mapping):
-        return {k: _scrub(v) for k, v in value.items() if k not in FORBIDDEN_KEYS}
+        # Keys are scrubbed like values: an identifier used as a key is dropped.
+        return {
+            k: _scrub(v) for k, v in value.items() if k not in FORBIDDEN_KEYS and not _risky(str(k))
+        }
     if isinstance(value, list | tuple):
         return [_scrub(v) for v in value][:50]
     return "<redacted>"

@@ -49,9 +49,13 @@ needs_venv = pytest.mark.skipif(
 )
 
 
-def _py(*args) -> subprocess.CompletedProcess:
+def _py(*args, input: str | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, "-I", *map(str, args)], capture_output=True, text=True, cwd="/"
+        [sys.executable, "-I", *map(str, args)],
+        capture_output=True,
+        text=True,
+        cwd="/",
+        input=input,
     )
 
 
@@ -117,7 +121,9 @@ def _step_world(
         (stubs / name).write_text(body)
     for f in stubs.iterdir():
         f.chmod(0o700)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("R0_", "BF_", "POSIXLY"))}
+    env = {
+        k: v for k, v in os.environ.items() if not k.startswith(("R0_", "BF_", "POSIXLY", "LD_"))
+    }
     env["PATH"] = f"{stubs}:{env.get('PATH', '/usr/bin:/bin')}"
     w = tmp_path / "rehearsal"
     setup = ["--train", "12", "--val", "8", "--test", "4", "--punches", "4"]
@@ -132,9 +138,9 @@ def _step_world(
     return w, {**env, "R0_IMAGE_ID": "sha256:" + "0" * 64, "R0_REHEARSAL_DIR": str(w)}, called
 
 
-def _step(env: dict) -> subprocess.CompletedProcess:
+def _step(env: dict, *bash_options: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["bash", str(OPS / "r0-step.sh"), "rehearsal", "sface"],
+        ["bash", *bash_options, str(OPS / "r0-step.sh"), "rehearsal", "sface"],
         capture_output=True,
         text=True,
         env=env,
@@ -507,7 +513,7 @@ def test_a_container_outliving_the_client_keeps_dockers_exit_status(tmp_path):
         w / "models",
         ROOT / "src",
         w / "approved-code.sha256",
-        (w / "manifest.sha256").read_text().strip(),
+        input=(w / "manifest.sha256").read_text().strip() + "\n",  # A135: never an argument
     )
     assert gate.returncode == 1 and "STOP" in gate.stderr  # the stub wrote no store: refused
     nonce = subprocess.run(
@@ -526,11 +532,16 @@ def test_a_container_outliving_the_client_keeps_dockers_exit_status(tmp_path):
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the folder mode")
 def test_a_log_creation_failure_stops_even_in_posix_mode(tmp_path):
     """A stub mkdir leaves the new attempt folder unwritable, so creating the log
-    fails; in POSIX mode a ':' redirection would have ended the script silently."""
+    fails; in POSIX mode a ':' redirection would have ended the script silently.
+    POSIX mode itself (POSIXLY_CORRECT, which bash --posix also sets) is now
+    refused before anything runs (as r1-step.sh, A135)."""
     real = shutil.which("mkdir")
     mkdir = f'#!/bin/sh\n"{real}" "$@" || exit $?\nfor a; do last=$a; done\nchmod 500 "$last"\n'
     w, env, called = _step_world(tmp_path, "exit 0", extra_stubs={"mkdir": mkdir})
-    r = _step({**env, "POSIXLY_CORRECT": "1"})
+    for posix in (_step({**env, "POSIXLY_CORRECT": "1"}), _step(env, "--posix")):
+        assert posix.returncode == 1 and "run the step in a plain bash (A135)" in posix.stderr
+        assert not list((w / "pending").iterdir())
+    r = _step(env)
     try:
         assert r.returncode == 1, r.stderr
         assert "could not be created; owner recovery: 'attempt folder without a log'" in r.stderr

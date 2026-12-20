@@ -1,7 +1,10 @@
 """Post-run check of one R0 store against expectations derived on the host.
 
-    python -I r0_gate.py PRIVATE_ROOT ATTEMPT_DIR PIPELINE CONFIG CONFIG_SHA256 MODELS_DIR SRC_DIR \
-        CODE_MANIFEST MANIFEST_SHA256
+    builtin printf '%s\n' "$ANCHOR" | python -I r0_gate.py PRIVATE_ROOT ATTEMPT_DIR PIPELINE \
+        CONFIG CONFIG_SHA256 MODELS_DIR SRC_DIR CODE_MANIFEST
+
+The manifest's own SHA-256 (the owner's anchor) comes only on standard input,
+through a pipe: one line, never an argument, the environment or a terminal (A135).
 
 Re-derives, without R0's code (``r0_expect``), the union, both manifests, the
 crop-byte hash and every count, then compares them and the weights, the
@@ -15,15 +18,22 @@ difference.
 from __future__ import annotations
 
 import json
+import os
+import re
 import sys
 from pathlib import Path
 
-import numpy as np
-import pyarrow.parquet as pq
-import yaml
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import r0_expect as x  # noqa: E402
+try:  # an import-time failure prints one fixed line, never a traceback (a path)
+    import numpy as np
+    import pyarrow.parquet as pq
+    import r0_expect as x
+    import yaml
+except Exception:  # noqa: BLE001 - never print details
+    print("STOP: the gate could not load the modules it needs", file=sys.stderr)
+    raise SystemExit(1) from None
+
+ANCHOR_INPUT = re.compile(rb"[0-9a-f]{64}\n")
 
 
 def check(root, attempt, pipeline, config, config_sha, models, src, manifest, anchor) -> dict:
@@ -58,8 +68,8 @@ def check(root, attempt, pipeline, config, config_sha, models, src, manifest, an
     if store.is_symlink() or not store.is_dir():
         x.refuse("the store folder is missing or a symlink")
     names = sorted(p.name for p in store.iterdir())
-    if names != sorted(x.STORE_FILES):
-        x.refuse(f"the store holds {names}")
+    if names != sorted(x.STORE_FILES):  # never the names themselves
+        x.refuse(f"the store holds {len(names)} entries, not exactly its three files")
     if any((store / n).is_symlink() for n in names):
         x.refuse("a store file is a symlink")
     meta = json.loads((store / "meta.json").read_text())
@@ -143,14 +153,46 @@ def check(root, attempt, pipeline, config, config_sha, models, src, manifest, an
     }
 
 
+def read_anchor(fd: int = 0) -> str:
+    """The manifest anchor from the step's pipe (A135, as ``r1_bind.read_input``):
+    exactly one line of 64 lowercase hex digits, nothing more."""
+    if os.isatty(fd):
+        x.refuse("the manifest anchor is read only from a pipe, never from a terminal")
+    data = b""
+    while len(data) <= 65:
+        chunk = os.read(fd, 66 - len(data))
+        if not chunk:
+            break
+        data += chunk
+    if not ANCHOR_INPUT.fullmatch(data):
+        x.refuse("the manifest anchor on standard input is not in the expected form")
+    return data[:64].decode("ascii")
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 9:
+    if len(argv) != 8:
         x.refuse(
-            "usage: r0_gate.py ROOT ATTEMPT PIPELINE CONFIG CONFIG_SHA MODELS SRC MANIFEST ANCHOR"
+            "usage: r0_gate.py ROOT ATTEMPT PIPELINE CONFIG CONFIG_SHA MODELS SRC MANIFEST"
+            " (the anchor comes only on standard input)"
         )
-    print(json.dumps(check(*argv), sort_keys=True))
+    print(json.dumps(check(*argv, read_anchor()), sort_keys=True))
     return 0
 
 
+def _entry(argv: list[str]) -> int:
+    """A refusal's own message, or one fixed line for anything unexpected (no
+    traceback, which could name a path)."""
+    try:
+        return main(argv)
+    except SystemExit:
+        raise
+    except KeyboardInterrupt:
+        print("STOP: the gate was interrupted", file=sys.stderr)
+        return 130
+    except Exception:  # noqa: BLE001 - never print details
+        print("STOP: the gate failed (internal error)", file=sys.stderr)
+        return 1
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(_entry(sys.argv[1:]))

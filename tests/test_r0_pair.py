@@ -1,6 +1,6 @@
 """The R0 pair check (ops/r0/r0_pair.py) - synthetic stores only, in tmp_path.
 
-Pins today's behaviour; it does not change it.
+Pins the tool's behaviour (manifest-changeset-1: fixed error lines, no traceback).
 """
 
 from __future__ import annotations
@@ -152,29 +152,27 @@ def test_subprocess_mismatch_in_one_field_names_only_that_field(tmp_path):
 # ---------------------------------------------------------------- error paths
 
 
-def test_unexpected_error_prints_a_traceback_with_the_path_known_gap(tmp_path):
-    # Known gap (recorded in the A138 draft): errors other than a mismatch are
-    # not caught, so a raw traceback is printed and it includes the file path.
+def test_unexpected_error_prints_one_fixed_line_without_the_path(tmp_path):
+    # The former known gap (A138 draft), closed on manifest-changeset-1: an error
+    # other than a mismatch prints one fixed line, never a traceback or a path.
     _write(tmp_path, A, _meta())  # the second store is missing
     proc = _run(tmp_path, str(tmp_path))
-    assert proc.returncode != 0
+    assert proc.returncode == 1
     assert proc.stdout == ""
-    assert "Traceback" in proc.stderr
-    assert str(tmp_path / "embeddings" / B / "meta.json") in proc.stderr
+    assert proc.stderr == "STOP: the pair check failed (internal error)\n"
 
 
 def test_malformed_json_fails_without_printing_any_metadata_value(tmp_path):
     _world(tmp_path)
     (tmp_path / "embeddings" / B / "meta.json").write_text('{"version": "VALUE-SENTINEL-1" oops')
     proc = _run(tmp_path, str(tmp_path))
-    assert proc.returncode != 0
+    assert proc.returncode == 1
     assert proc.stdout == ""
-    assert "Traceback" in proc.stderr
-    assert "VALUE-SENTINEL" not in proc.stdout + proc.stderr
+    assert proc.stderr == "STOP: the pair check failed (internal error)\n"
 
 
-def test_no_argument_fails_nonzero_with_a_traceback(tmp_path):
+def test_no_argument_is_refused_with_the_usage(tmp_path):
     proc = _run(_world(tmp_path))
-    assert proc.returncode != 0
+    assert proc.returncode == 1
     assert proc.stdout == ""
-    assert "Traceback" in proc.stderr
+    assert proc.stderr == "STOP: usage: r0_pair.py PRIVATE_ROOT\n"

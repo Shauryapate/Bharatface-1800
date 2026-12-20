@@ -136,14 +136,19 @@ rehearsal_preflight() {  # $1 rehearsal folder
 }
 
 # The rehearsal folder named by R0_REHEARSAL_DIR, resolved; never inside the
-# private folder or the repository.
+# private folder or the repository. Its private/ and pending/ are real folders
+# in it, never symlinks (to anywhere).
 rehearsal_dir() {
-  local w="${R0_REHEARSAL_DIR:-}"
+  local w="${R0_REHEARSAL_DIR:-}" d
   [ -n "$w" ] && [ -d "$w" ] || stop "set R0_REHEARSAL_DIR to the folder made by r0-rehearsal-setup.sh"
   w="$(realpath "$w")"
   case "$w/" in
     "$(realpath -m "$REAL_H")/"*|"$REPO/"*) stop "the rehearsal folder is inside the private folder or the repository" ;;
   esac
+  for d in private pending; do
+    [ -d "$w/$d" ] && [ ! -L "$w/$d" ] \
+      || stop "the rehearsal folder's $d/ is missing or a symlink; make the folder with r0-rehearsal-setup.sh"
+  done
   printf '%s\n' "$w"
 }
 

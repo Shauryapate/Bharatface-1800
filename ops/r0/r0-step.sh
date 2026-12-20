@@ -4,6 +4,29 @@
 #   R0_IMAGE_ID=sha256:... R0_REHEARSAL_DIR=/path r0-step.sh rehearsal sface|arcface
 # Each needs the owner's approval. Never deletes, overwrites or retries anything.
 # Needs bash 5.1 or later (waiting on a process substitution, A116).
+
+# As r1-step.sh (A135): nothing that could trace or replace this shell may run
+# while it holds the manifest anchor and the training crop mounts: no tracing,
+# verbose or allexport mode, no start-up file, no inherited function or trap, no
+# debugging or POSIX-mode variable, no dynamic-loader variable.
+case "$-" in
+  *x*|*v*|*a*|*E*|*T*)
+    echo "STOP: shell tracing, verbose, allexport, errtrace or functrace is on; run the step in a plain bash (A135)" >&2
+    exit 1 ;;
+esac
+for _v in $(compgen -e); do
+  case "$_v" in LD_*)
+    echo "STOP: $_v is set; no dynamic-loader variable may be set for this step (A135)" >&2
+    exit 1 ;;
+  esac
+done
+unset _v
+if [ -n "${BASH_ENV+set}${ENV+set}${BASH_XTRACEFD+set}${POSIXLY_CORRECT+set}" ] \
+  || [[ ":${SHELLOPTS:-}:" =~ :(xtrace|verbose|allexport|errtrace|functrace): ]] \
+  || [ -n "$(declare -F)" ] || [ -n "$(trap -p DEBUG RETURN ERR)" ] || shopt -q extdebug; then
+  echo "STOP: a start-up file, inherited function, trap, debugging mode or preloaded library is set; unset it and run the step in a plain bash (A135)" >&2
+  exit 1
+fi
 source "$(dirname "$0")/common.sh"
 [[ "${R0_IMAGE_ID:-}" =~ ^sha256:[0-9a-f]{64}$ ]] \
   || stop "set R0_IMAGE_ID to the image ID recorded in A119 (docs/04_DECISIONS.md); a rehearsal takes any local image ID"
@@ -12,6 +35,9 @@ source "$(dirname "$0")/common.sh"
 # with r1-step.sh. Neither path reads the other's approval.
 case "${1:-}" in
   real)
+    # A135: keep the anchor as a shell variable only; no child (docker, the
+    # gate, the other host tools) inherits it in its environment.
+    export -n R0_APPROVED_MANIFEST
     approved_preflight
     H="$REAL_H"; CONFIG="$REAL_CONFIG"; CONFIG_SHA="$APPROVED_CONFIG_SHA256"; P="$H/r0-pending"
     RUN=(python -P -m bharatface.cli); EXTRA=() ;;
@@ -78,7 +104,10 @@ container_stopped() {
 }
 OWNER_RECOVERY="owner recovery: 'unfinished attempt log' (PHASE_09 §14.10)"
 NO_NEW="No new aborted line was recorded; check verification or the recovery table."
-GATE_CMD="(cd / && ${PYH[*]} $SCRIPTS/r0_gate.py $H $ATT $PIPE $CONFIG $CONFIG_SHA $M $REPO/src $MANIFEST $ANCHOR) > $ATT/gate.json"
+# A135: the anchor is never printed and never an argument; the gate reads it from
+# a pipe. The owner types it at a silent prompt from their own record (a
+# rehearsal: its manifest.sha256).
+GATE_CMD="read -rs ANCHOR_IN; builtin printf '%s\\n' \"\$ANCHOR_IN\" | (cd / && ${PYH[*]} $SCRIPTS/r0_gate.py $H $ATT $PIPE $CONFIG $CONFIG_SHA $M $REPO/src $MANIFEST) > $ATT/gate.json; unset ANCHOR_IN   (type <the anchor from your own record> at the silent prompt)"
 OUTLIVED="when it has stopped: ${PYH[*]} $SCRIPTS/r0_abort.py --state $ATT $STEP; if 'ended', run the gate ($GATE_CMD)"
 
 # A117: stop the tracked mount derivation (KILL; one write() is never split) and
@@ -171,7 +200,7 @@ if (( RC != 0 )); then
     stop "$STEP failed (exit $RC). $NO_NEW"
   fi
   disarm
-  stop "$STEP failed (exit $RC); store holds: $(ls -A "$OUT" | tr '\n' ' '). Append $ATT next, then see the recovery table."
+  stop "$STEP failed (exit $RC); the store folder holds $(find "$OUT" -mindepth 1 -maxdepth 1 -printf . | wc -c) entries. Append $ATT next, then see the recovery table."
 fi
 if [ "$(log_state)" != ended ]; then  # A116: never invent an exit status, never gate
   disarm
@@ -181,8 +210,11 @@ disarm  # the container logged its own end line
 # F8: a refusal never hides the append instruction. The attempt is appended and
 # verified either way; a refused store is never deleted, overwritten or reused.
 set +e
-(cd / && "${PYH[@]}" "$SCRIPTS/r0_gate.py" "$H" "$ATT" "$PIPE" "$CONFIG" "$CONFIG_SHA" "$M" "$REPO/src" \
-  "$MANIFEST" "$ANCHOR") > "$ATT/gate.json"
+# A135: the anchor reaches the gate through a pipe from the shell's own printf
+# (a builtin: no process argument holds it), never an argument or the environment.
+{ builtin printf '%s\n' "$ANCHOR"; } \
+  | (cd / && "${PYH[@]}" "$SCRIPTS/r0_gate.py" "$H" "$ATT" "$PIPE" "$CONFIG" "$CONFIG_SHA" "$M" \
+    "$REPO/src" "$MANIFEST") > "$ATT/gate.json"
 GATE_RC=$?
 set -e
 if [ -s "$ATT/gate.json" ]; then cat "$ATT/gate.json"; fi

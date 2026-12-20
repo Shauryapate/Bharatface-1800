@@ -4,7 +4,12 @@
 source "$(dirname "$0")/common.sh"
 W="${R0_REHEARSAL_DIR:-}"
 [ -n "$W" ] || stop "set R0_REHEARSAL_DIR to a new folder outside the repository and the private folder"
-[ ! -e "$W" ] || stop "$W already exists"
+# Checked before anything is created (the same rule as rehearsal_dir in common.sh).
+case "$(realpath -m -- "$W")/" in
+  "$(realpath -m -- "$REAL_H")/"*|"$(realpath -m -- "$REPO")/"*)
+    stop "the rehearsal folder is inside the private folder or the repository; nothing was created" ;;
+esac
+[ ! -e "$W" ] && [ ! -L "$W" ] || stop "$W already exists"
 mkdir -m 700 "$W"
 mkdir -m 700 "$W/pending"
 (cd / && "${PYH[@]}" "$SCRIPTS/make_world.py" "$W" "$@")

@@ -526,7 +526,7 @@ def test_the_step_script_records_a_mount_failure_without_docker(tmp_path):
     (stubs / "pgrep").write_text("#!/bin/sh\nexit 1\n")  # quiet_check: nothing else running
     for f in stubs.iterdir():
         f.chmod(0o700)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("R0_", "BF_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("R0_", "BF_", "LD_"))}
     env["PATH"] = f"{stubs}:{env.get('PATH', '/usr/bin:/bin')}"
 
     w = tmp_path / "rehearsal"

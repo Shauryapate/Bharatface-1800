@@ -683,6 +683,27 @@ can remain outside the private folder, and `forget` does not reach it. "Kept in
 memory" in the table means not written to a file; it does not mean the pids
 are invisible to the container tooling.
 
+*Note of 2026-12-19 (proposed on branch `manifest-changeset-1`, pending the
+owner's merge and a new manifest approval; until then the approved tools behave
+as described above).* `r0_gate.py` takes eight arguments and reads the manifest
+anchor only from standard input, one line through a pipe from the shell's
+builtin `printf` (as `r1_bind.py`, A135); it refuses a terminal and malformed
+input. The recovery commands `r0-step.sh` prints never contain the anchor: they
+read it at a silent prompt (`read -rs`) from the owner's own record. `r0_gate.py`,
+`r0_pair.py`, `r0_mounts.py`, `r0_append.py` and `r0_abort.py` print their
+refusals as before and one fixed `STOP: ... (internal error)` line for anything
+unexpected, never a traceback (`r0_gate.py` and `r0_pair.py` also when a module
+fails to import). In real mode `r0-step.sh` un-exports `R0_APPROVED_MANIFEST`
+before its preflight, so no child process inherits the anchor in its
+environment; `r1-step.sh` is unchanged. Refusals print the number of entries in a store
+folder, never their names. `r0-step.sh` refuses the same shell instrumentation as
+`r1-step.sh` (tracing and related modes, `BASH_ENV`, `ENV`, `BASH_XTRACEFD`,
+`POSIXLY_CORRECT`, `SHELLOPTS`, exported `LD_*`, inherited functions, traps,
+`extdebug`). A rehearsal refuses a `private/` or `pending/` that is a symlink, and
+`r0-rehearsal-setup.sh` refuses a folder inside the private folder or the
+repository before it creates anything. The per-person crop mounts are unchanged
+(a separate owner decision).
+
 **Preparation (once, owner, before R0a).** `r0-step.sh` creates only the
 per-attempt folder; it requires these folders and never creates them:
 

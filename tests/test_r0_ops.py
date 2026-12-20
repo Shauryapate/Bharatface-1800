@@ -277,8 +277,8 @@ def test_the_rehearsal_runs_the_real_cli_one_pipeline_at_a_time(world, built):
             str(world["models"]),
             str(world["src"]),
             str(world["manifest"]),
-            world["anchor"],
         ],
+        input=world["anchor"] + "\n",  # A135: the anchor only on standard input
         capture_output=True,
         text=True,
         cwd="/",
@@ -1402,7 +1402,7 @@ def test_a_non_chosen_attempts_hard_linked_gate_record_is_refused_before_the_cou
 
 
 def _bash(script, *args, **env):
-    full = {k: v for k, v in os.environ.items() if not k.startswith(("R0_", "BF_"))}
+    full = {k: v for k, v in os.environ.items() if not k.startswith(("R0_", "BF_", "LD_"))}
     full.update(env)
     return subprocess.run(
         ["bash", str(OPS / script), *map(str, args)], capture_output=True, text=True, env=full

@@ -88,5 +88,20 @@ def main(argv: list[str]) -> int:
     return 0
 
 
+def _entry(argv: list[str]) -> int:
+    """A refusal's own message, or one fixed line for anything unexpected (no
+    traceback, which could name a path)."""
+    try:
+        return main(argv)
+    except SystemExit:
+        raise
+    except KeyboardInterrupt:
+        print("STOP: r0_abort.py was interrupted", file=sys.stderr)
+        return 130
+    except Exception:  # noqa: BLE001 - never print details
+        print("STOP: r0_abort.py failed (internal error)", file=sys.stderr)
+        return 1
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(_entry(sys.argv[1:]))

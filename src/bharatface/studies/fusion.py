@@ -1252,6 +1252,13 @@ def evaluate_list(tables, st, payload, xmap, cfg: Config, *, replicates: int, se
         gap["G_F1"] = common.estimate(f1_p1[0] - f1_p2[0], g_f1)
         gap["dP1"] = common.estimate(f1_p1[0] - b0_p1[0], f1_p1[1] - b0_p1[1])
         gap["dP2"] = common.estimate(f1_p2[0] - b0_p2[0], f1_p2[1] - b0_p2[1])
+        # genuine_failure_minimum.applies_to: G_B0 and G_F1 need the P1 and the P2
+        # count; an inconclusive list (flags) estimates neither. dP1, dP2 descriptive.
+        why = [f"genuine-failure minimum not met ({k})" for k in ("P1", "P2") if not u7[k]["met"]]
+        why += flags
+        gap["estimable"] = not why
+        if why:
+            gap["not_estimable"] = "G_B0 and G_F1 not estimable: " + "; ".join(why)
         ci = gap["G_B0"]["ci95"] or {}
         if not (u7["P1"]["met"] and u7["P2"]["met"]):
             gap["applicable"] = False
@@ -1456,16 +1463,23 @@ def phase10_inputs(plan: dict[str, Any], results: dict[str, Any]) -> dict[str, A
     cfg = plan["rq6"]["phase10_inputs"]
     model = cfg["model"].split()[0]
     decide = plan["rq6"]["lists"]["decide"]
-    gaps = {v: (results.get(v) or {}).get(model, {}).get("gap") or {} for v in decide}
+    rows = {v: (results.get(v) or {}).get(model) or {} for v in decide}
+    gaps = {v: r.get("gap") or {} for v, r in rows.items()}
+    # a quantity not estimable (genuine-failure minimum) or a list inconclusive
+    # (flags) leaves a condition "not established" (phase10_inputs.not_established)
+    estimable = all(
+        g.get("estimable") is True and not rows[v].get("flags") for v, g in gaps.items()
+    )
 
     def low(entry):
         return ((entry or {}).get("ci95") or {}).get("low")
 
     c1 = [low(g.get("G_F1")) for g in gaps.values()]
-    cond1 = "met" if all(v is not None and v > 0 for v in c1) else "not established"
+    cond1 = "met" if estimable and all(v is not None and v > 0 for v in c1) else "not established"
     if all(g.get("applicable") for g in gaps.values()):
         c2v = [low(g.get("L")) for g in gaps.values()]
-        cond2 = "met" if all(v is not None and v > 0 for v in c2v) else "not established"
+        ok = estimable and all(v is not None and v > 0 for v in c2v)
+        cond2 = "met" if ok else "not established"
     else:
         cond2 = NOT_APPLICABLE
     return {"model": model, "target": "none set", "condition_1": cond1, "condition_2": cond2}
@@ -1507,7 +1521,9 @@ def render(m: dict[str, Any]) -> str:
                     r["H6b"].get("delta"),
                     r["H6b"]["verdict"],
                     "yes" if (u7.get("P1") or {}).get("met") else "no",
-                    "yes" if gap.get("applicable") else NOT_APPLICABLE,
+                    "not estimable"
+                    if gap.get("estimable") is False
+                    else ("yes" if gap.get("applicable") else NOT_APPLICABLE),
                 ]
             )
     lines += [

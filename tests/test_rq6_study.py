@@ -456,7 +456,7 @@ def test_phase10_conditions_are_ratio_free_and_need_both_lists():
     plan = plan_rq6.load()
 
     def res(g_f1_low, applicable, l_low):
-        gap = {"G_F1": _e(0.02, g_f1_low, 0.05), "applicable": applicable}
+        gap = {"G_F1": _e(0.02, g_f1_low, 0.05), "applicable": applicable, "estimable": True}
         if applicable:
             gap["L"] = _e(0.01, l_low, 0.03)
         return {"arcface_r50@scrfd": {"gap": gap}}
@@ -2114,6 +2114,105 @@ def test_gap_interval_including_or_below_zero_is_not_applicable(
     assert "L" not in gap and "R_descriptive" not in gap
     assert {"G_B0", "G_F1", "dP1", "dP2"} <= set(gap)
     assert gap["transfer_flag"] is False  # dP2 is 0 in every replicate
+
+
+def _gap_above_zero(monkeypatch):
+    """Scripted rates whose G_B0 and G_F1 intervals both lie above 0."""
+    rates = (_spread(0.30, 0.01), _flat(0.10), _spread(0.27, 0.005), _flat(0.12))
+    monkeypatch.setattr(common, "rate", _fake_rates(*rates))
+
+
+def _phase10(gap_row):
+    plan = plan_rq6.load()
+    return rq6.phase10_inputs(plan, {v: {ARCFACE: gap_row} for v in plan["rq6"]["lists"]["decide"]})
+
+
+def test_gap_failure_minimum_unmet_on_p2_leaves_condition_1_not_established(
+    val_inputs, monkeypatch
+):
+    """c15: genuine_failure_minimum.applies_to - G_F1 needs the P2 count too; 20
+    failures from 9 people on P2 make it not estimable even with its interval above 0."""
+    counts = iter([(20, 10), (20, 9)])  # gate order: P1, then P2
+    monkeypatch.setattr(fd, "failures", lambda *a: next(counts))
+    _gap_above_zero(monkeypatch)
+    cfg = rq6.Config.from_plan(
+        plan_rq6.load(), **{**SMALL, "min_failures": 20, "min_failing_people": 10}
+    )
+    r = rq6.evaluate_list(*val_inputs[ARCFACE], cfg, replicates=REPS, seed=0)
+    u7, gap = r["genuine_failure_minimum"], r["gap"]
+    assert u7["P1"]["met"] and not u7["P2"]["met"]
+    assert gap["G_F1"]["ci95"]["low"] > 0 and {"dP1", "dP2"} <= set(gap)
+    assert gap["estimable"] is False and "minimum not met (P2)" in gap["not_estimable"]
+    assert gap["applicable"] is False and "L" not in gap
+    p10 = _phase10({"gap": gap, "flags": r["flags"]})
+    assert (p10["condition_1"], p10["condition_2"]) == ("not established", rq6.NOT_APPLICABLE)
+
+
+def test_gap_on_a_list_missing_features_leaves_condition_1_not_established(val_inputs, monkeypatch):
+    """c15: more than 1 % of acquired punches without features makes the list
+    inconclusive, so its G_B0 and G_F1 are not estimable (populations.missing_features)."""
+    tables, st, payload, xmap = val_inputs[ARCFACE]
+    _, a_probes, _, _ = fd.population_m(tables, xmap)
+    pos = st.positions()
+    acquired = [i for i in a_probes if i in pos and i in xmap]
+    drop = set(acquired[: max(2, len(acquired) // 20)])
+    thin = {k: v for k, v in xmap.items() if k not in drop}
+    _gap_above_zero(monkeypatch)
+    r = rq6.evaluate_list(tables, st, payload, thin, _gap_cfg(), replicates=REPS, seed=0)
+    gap = r["gap"]
+    assert "more than 1 % of acquired punches lack features" in r["flags"]
+    assert r["genuine_failure_minimum"]["P1"]["met"] and r["genuine_failure_minimum"]["P2"]["met"]
+    assert gap["G_F1"]["ci95"]["low"] > 0 and gap["estimable"] is False
+    assert gap["applicable"] is True and gap["L"]["ci95"]["low"] > 0
+    p10 = _phase10({"gap": gap, "flags": r["flags"]})
+    assert (p10["condition_1"], p10["condition_2"]) == ("not established", "not established")
+
+
+def test_gap_estimable_on_every_decide_list_keeps_condition_1_met(val_inputs, monkeypatch):
+    """c15 control: both minimums met and no flag - the conditions are decided as before."""
+    _gap_above_zero(monkeypatch)
+    r = rq6.evaluate_list(*val_inputs[ARCFACE], _gap_cfg(), replicates=REPS, seed=0)
+    assert r["flags"] == [] and r["gap"]["estimable"] is True
+    assert "not_estimable" not in r["gap"]
+    p10 = _phase10({"gap": r["gap"], "flags": r["flags"]})
+    assert (p10["condition_1"], p10["condition_2"]) == ("met", "met")
+
+
+def test_phase10_flagged_list_is_not_established_whatever_its_g_f1_interval():
+    """c15 at the condition check itself: an inconclusive list (flags) with its G_F1
+    and L intervals above 0 and no 'estimable' key leaves both conditions open."""
+    gap = {"G_F1": _e(0.02, 0.01, 0.05), "applicable": True, "L": _e(0.01, 0.005, 0.03)}
+    p10 = _phase10({"gap": gap, "flags": ["more than 1 % of acquired punches lack features"]})
+    assert (p10["condition_1"], p10["condition_2"]) == ("not established", "not established")
+
+
+def test_report_gap_column_says_not_estimable_for_an_inconclusive_list():
+    """c15: the report's gap column follows gap.estimable, not gap.applicable alone."""
+    v = {"verdict": "x", "reason": "y", "pipeline": ARCFACE}
+    row = {
+        "people_M": 3,
+        "H6a": {"verdict": "x"},
+        "H6b": {"verdict": "x", "delta": None},
+        "genuine_failure_minimum": {"P1": {"met": True}},
+    }
+    gaps = {"a": {"applicable": True, "estimable": False}, "b": {"applicable": True}}
+    m = {
+        "split": "val",
+        "question": "q",
+        "hypothesis": "h",
+        "verdict": v,
+        "secondary_verdict": v,
+        "reproduction_gate": {"matched": [], "reference_run": "r"},
+        "results": {k: {ARCFACE: {**row, "gap": g}} for k, g in gaps.items()},
+        "phase10_inputs": {},
+    }
+    table = {
+        ln.split("|")[1].strip(): ln
+        for ln in rq6.render(m).splitlines()
+        if ln[:3] in ("| a", "| b")
+    }
+    assert table["a"].rstrip(" |").endswith("not estimable")
+    assert table["b"].rstrip(" |").endswith("yes")
 
 
 # --------------------------------------------------------------------- A5 study-side input hashes

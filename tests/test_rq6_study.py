@@ -435,6 +435,79 @@ def test_genuine_failure_minimum_makes_h6a_inconclusive(lab):
     assert m["verdict"]["verdict"] == common.INCONCLUSIVE
 
 
+def test_q_not_estimable_with_a_fitted_final_model_completes_the_run(lab, monkeypatch):
+    """A129 (3): F1_final fitted but Q not estimable (as fit records it: no q, no
+    q_range). The run completes (it once raised UnboundLocalError on `iw`); H6b of
+    that pipeline and list is inconclusive (h6b_calibration.inconclusive), H6a and
+    the comparison-level descriptive outputs are those of the fitted-Q run."""
+    pipe, variant = "sface@scrfd", "clean"
+    load = rq6.load_model
+
+    def q_not_estimable(root, p, v, plan, appendix):
+        payload = load(root, p, v, plan, appendix)
+        if (p, v) != (pipe, variant):
+            return payload
+        assert payload["final"]["status"] == "fitted"
+        assert payload["calibration"]["status"] == "fitted"  # not vacuous
+        payload = copy.deepcopy(payload)
+        calib = payload["calibration"]
+        calib["status"] = "Q not estimable"
+        del calib["q"], calib["q_range"]
+        return payload
+
+    monkeypatch.setattr(rq6, "load_model", q_not_estimable)
+    _, m = rq6.run(
+        lab["root"],
+        replicates=REPS,
+        require_appendix=False,
+        require_input_hashes=False,
+        reference=lab["reference"],
+        config=SMALL,
+    )
+    before = lab["metrics"]["results"]
+    r, r0 = m["results"][variant][pipe], before[variant][pipe]
+    h6b = r["H6b"]
+    assert h6b["verdict"] == common.INCONCLUSIVE
+    delta = h6b["delta"]
+    assert delta == r0["H6b"]["delta"]
+    expected = "delta not estimable" if delta is None else "Q not estimable or F1_final refused"
+    assert h6b["reason"] == expected
+    assert not any(k.startswith("cllr_cal@") for k in h6b)
+    assert "P2_cllr_cal_transfer_estimate" not in h6b
+    # H6a, the gap and every descriptive output (the comparison level needs `iw`)
+    # do not depend on Q
+    assert r["H6a"] == r0["H6a"]
+    if not r["flags"] and r["genuine_failure_minimum"]["P1"]["met"]:
+        assert r["H6a"]["verdict"] == rq6._below_zero(r["H6a"]["D"])
+    assert r["gap"] == r0["gap"]
+    for k in ("comparison_level_P1", "H6a_D_comparison_level", "c1_invariance"):
+        assert r["descriptive"][k] == r0["descriptive"][k]
+    assert r["descriptive"]["comparison_level_P1"]["B0"] is not None
+    assert set(r["descriptive"]["c1_invariance"]) >= {"P1_comparison", "P2_comparison"}
+    # the other pipelines and lists are untouched
+    for v in m["results"]:
+        for p in PIPES:
+            if (p, v) != (pipe, variant):
+                assert m["results"][v][p] == before[v][p]
+    # the verdict follows the existing per-list and decide-list rules
+    plan = plan_rq6.load()
+    for key, p in (("verdict", PIPES[0]), ("secondary_verdict", PIPES[1])):
+        by_list = {}
+        for v in m["results"]:
+            a, b = m["results"][v][p]["H6a"]["verdict"], m["results"][v][p]["H6b"]["verdict"]
+            if a == b == common.SUPPORTED:
+                by_list[v] = common.SUPPORTED
+            elif common.NOT_SUPPORTED in (a, b):
+                by_list[v] = common.NOT_SUPPORTED
+            else:
+                by_list[v] = common.INCONCLUSIVE
+        combined = common.combine(by_list, plan["rq6"]["lists"]["decide"])
+        assert m[key] == rq6._clean({"pipeline": p, "by_list": by_list, **combined})
+    assert m["verdict"]["by_list"][variant] != common.SUPPORTED
+    assert m["verdict"]["verdict"] != common.SUPPORTED
+    assert m["secondary_verdict"] == lab["metrics"]["secondary_verdict"]
+
+
 # --------------------------------------------------------------------- verdict rules
 
 
@@ -1971,8 +2044,9 @@ def test_float32_merges_are_counted_and_the_calibration_path_is_never_cast(
     cfg = rq6.Config.from_plan(plan_rq6.load(), **SMALL)
     r = rq6.evaluate_list(tables, st, shifted, xmap, cfg, replicates=REPS, seed=7)
     monkeypatch.undo()
-    assert len(seen) == 3  # the floors of F1 on P1, F1 on P2 and C1 on P1, in that order
-    (z, y), _, (s_all, _) = seen
+    # the floors of F1 on P1, F1 on P2, C1 on P1 and C1 on P2 (A139), in that order
+    assert len(seen) == 4
+    (z, y), _, (s_all, _), _ = seen
 
     # float32 merges counted: the F1 scores the verification cast makes equal
     assert _must_merge(z)
@@ -2026,11 +2100,16 @@ ARCFACE = "arcface_r50@scrfd"  # the pipeline phase10_inputs reads
 
 def _fake_rates(*pairs):
     """Stands in for common.rate: ``(point, replicates)`` pairs handed out in
-    evaluate_list's call order - B0 on P1, B0 on P2, F1 on P1, F1 on P2."""
+    evaluate_list's call order - B0 on P1, B0 on P2, F1 on P1, F1 on P2. Later
+    calls (the descriptive comparison-level D, A139) get the real rate and are not
+    counted."""
     queue = [(point, np.asarray(reps, np.float64)) for point, reps in pairs]
     assert all(reps.shape == (REPS,) for _, reps in queue)
+    real = common.rate
 
     def fake(*args):
+        if not queue:
+            return real(*args)
         fake.calls += 1
         return queue.pop(0)
 
@@ -2323,19 +2402,28 @@ def test_b2_misses_fail_end_to_end_and_stay_out_of_every_comparison_level_quanti
     assert len(e2e) == 3
     for g in e2e:
         assert int(np.isneginf(g).sum()) == n_miss and int(np.isfinite(g).sum()) == n_gen - n_miss
-    # comparison level (descriptive B0 and F1): the misses are dropped
+    # comparison level (descriptive B0, F1 and the C1 invariance cell): misses dropped
     comparison = [g for g in built if len(g) == n_gen - n_miss]
-    assert len(comparison) == 2 and all(np.isfinite(g).all() for g in comparison)
-    # end to end on P2 (B0 and F1): exactly its misses are -inf
+    assert len(comparison) == 3 and all(np.isfinite(g).all() for g in comparison)
+    # end to end on P2 (B0 and F1 rates; C1 and B0 of the invariance cell, A139)
     p2_e2e = [g for g in built if len(g) == p2_gen]
-    assert len(p2_e2e) == 2
+    assert len(p2_e2e) == 4
     assert all(int(np.isneginf(g).sum()) == p2_miss for g in p2_e2e)
-    assert len(built) == len(e2e) + len(comparison) + len(p2_e2e)  # nothing unaccounted
+    # comparison level on P2 (C1 and B0 of the invariance cell, A139): misses dropped
+    assert p2_gen - p2_miss not in (n_gen, n_gen - n_miss, p2_gen)
+    p2_comparison = [g for g in built if len(g) == p2_gen - p2_miss]
+    assert len(p2_comparison) == 2 and all(np.isfinite(g).all() for g in p2_comparison)
+    # nothing unaccounted
+    assert len(built) == len(e2e) + len(comparison) + len(p2_e2e) + len(p2_comparison)
     # H6b and the C1 comparison: finite scores, genuine rows without the misses
+    assert len(floors) == 4  # F1 on P1, F1 on P2, C1 on P1, C1 on P2
     h6b_z, h6b_y = floors[0]
     assert np.isfinite(h6b_z).all() and int(h6b_y.sum()) == n_gen - n_miss
-    c1_s, c1_y = floors[-1]
+    c1_s, c1_y = floors[2]
     assert np.isfinite(c1_s).all() and int(c1_y.sum()) == n_gen - n_miss
+    for k in (1, 3):  # P2 floors (F1 transfer, C1): finite, without the P2 misses
+        z2, y2 = floors[k]
+        assert np.isfinite(z2).all() and int(y2.sum()) == p2_gen - p2_miss
     assert r["validation_quantiles"] and all(np.isfinite(q) for q in r["validation_quantiles"])
     # the end-to-end FNMR of B0 counts every miss as a failure
     assert r["H6a"]["fnmr_B0"]["value"] >= n_miss / n_gen - 1e-6
@@ -2761,3 +2849,324 @@ def test_an_unrelated_calibration_error_is_not_swallowed(iso_p1, monkeypatch):
     monkeypatch.setattr(cal.PavMap, "fit", classmethod(broken))
     with pytest.raises(ValueError, match="an unrelated calibration failure"):
         rq6.Trainer(p1, keep, ISO_CFG).train()
+
+
+# ---------------------------------------------------------- A138 (G2): verdict across lists
+
+
+def _g2_run(lab, monkeypatch, outcome, lists=("raw", "clean", "clean-sface")):
+    """run() with each list's (H6a, H6b) verdicts scripted per list; everything
+    else - the per-pipeline rule and common.combine - is run()'s own code."""
+    real_results = lab["metrics"]["results"]
+    by_sha = {sha: key.split("/") for key, sha in lab["metrics"]["models"].items()}
+
+    def scripted(tables, st, payload, xmap, cfg, *, replicates, seed):
+        p, v = by_sha[payload["sha256"]]
+        out = copy.deepcopy(real_results[v][p])
+        a, b = outcome[v]
+        out["H6a"]["verdict"], out["H6b"]["verdict"] = a, b
+        return out
+
+    monkeypatch.setattr(rq6, "evaluate_list", scripted)
+    monkeypatch.setattr(common, "write_run", lambda *a, **k: "study-rq6-val-g2")
+    _, m = rq6.run(
+        lab["root"],
+        lists=list(lists),
+        replicates=REPS,
+        require_appendix=False,
+        require_input_hashes=False,
+        reference=lab["reference"],
+        config=SMALL,
+    )
+    return m
+
+
+S, N, INC = common.SUPPORTED, common.NOT_SUPPORTED, common.INCONCLUSIVE
+
+
+@pytest.mark.parametrize(
+    "clean, clean_sface, by_list",
+    [
+        ((S, S), (N, S), (S, N)),  # supported / not supported (H6a decides the second)
+        ((N, S), (S, S), (N, S)),
+        ((S, N), (INC, INC), (N, INC)),  # not supported (H6b) / inconclusive
+        ((INC, S), (S, N), (INC, N)),
+        ((S, S), (S, INC), (S, INC)),  # supported / inconclusive
+        ((INC, INC), (S, S), (INC, S)),
+    ],
+)
+def test_a138_disagreeing_decide_lists_give_inconclusive_through_run(
+    lab, monkeypatch, clean, clean_sface, by_list
+):
+    # raw is descriptive: give it the opposite of the clean list to show it is ignored
+    outcome = {
+        "clean": clean,
+        "clean-sface": clean_sface,
+        "raw": (N, N) if by_list[0] == S else (S, S),
+    }
+    m = _g2_run(lab, monkeypatch, outcome)
+    for key in ("verdict", "secondary_verdict"):
+        v = m[key]
+        assert v["by_list"]["clean"] == by_list[0] and v["by_list"]["clean-sface"] == by_list[1]
+        assert v["verdict"] == common.INCONCLUSIVE
+        assert v["reason"] == (
+            f"depends on the cleaning model: clean: {by_list[0]}, clean-sface: {by_list[1]}"
+        )
+    assert m["verdict"]["pipeline"] == "sface@scrfd"
+
+
+@pytest.mark.parametrize("both, want", [((S, S), S), ((N, INC), N), ((INC, S), INC)])
+def test_a138_agreeing_decide_lists_give_their_verdict_through_run(lab, monkeypatch, both, want):
+    """The control: the same path gives a verdict when both decide lists agree."""
+    m = _g2_run(lab, monkeypatch, {"clean": both, "clean-sface": both, "raw": (INC, INC)})
+    assert m["verdict"]["verdict"] == want
+    assert m["verdict"]["reason"] == "the same on every deciding list"
+
+
+@pytest.mark.parametrize("present", ["clean", "clean-sface"])
+def test_a138_a_decide_list_not_evaluated_gives_inconclusive_through_run(lab, monkeypatch, present):
+    missing = "clean-sface" if present == "clean" else "clean"
+    m = _g2_run(lab, monkeypatch, {present: (S, S), "raw": (S, S)}, lists=("raw", present))
+    for key in ("verdict", "secondary_verdict"):
+        assert m[key]["by_list"][present] == S and missing not in m[key]["by_list"]
+        assert m[key]["verdict"] == common.INCONCLUSIVE
+        assert m[key]["reason"] == f"lists not evaluated: {missing}"
+
+
+# ---------------------------------------------------------- A139 (G3): descriptive outputs
+
+
+def _a139_inputs(world, p):
+    """Independent rebuild of population M for one pipeline on the clean list."""
+    root = world["root"]
+    xmap = fd.complete_features(qf.load(root, "val")[0], rq6.feature_names())
+    tables, _ = common.load_list(root, "val", "clean", require_final=True)
+    st = common.open_stores(root, [p])[p]
+    _, _, people, tm = fd.population_m(tables, xmap)
+    p1 = fd.P1(tm["P1"], st, people, xmap)
+    it = p1.internal(np.ones(p1.n, bool))
+    p2 = fd.P2(tm["P2"], st, people, xmap)
+    payload = rq6.load_model(root, p, "clean", plan_rq6.load(), None)
+    r = world["metrics"]["results"]["clean"][p]
+    weights = bootstrap.draws(p1.n, REPS, plan_rq6.load()["bootstrap"]["seed"])
+    return p1, it, p2, payload, r, weights
+
+
+def _p1_f1_scores(p1, it, f1):
+    fin = np.isfinite(it.gen_s)
+    off, eta = f1.parts(p1.x)
+    gp = p1.acq_pos[it.gen_rows[fin]]
+    gen_z = off[gp] + np.exp(eta[gp]) * it.gen_s[fin]
+    imp_z = off[it.imp_r] + np.exp(eta[it.imp_r]) * it.imp_s.astype(np.float64)
+    return gen_z, imp_z
+
+
+def _point(vd):
+    key = common.fnmr_key(SMALL["fmr"])
+    return vd.summary((SMALL["fmr"],))[key]
+
+
+def _lost_by_hand(a):
+    a = np.asarray(a, np.float64)
+    return len(np.unique(a)) - len(np.unique(a.astype(np.float32)))
+
+
+@pytest.mark.parametrize("p", PIPES)
+def test_a139_1_c1_invariance_in_all_four_cells(missing_on_disk, p):
+    p1, it, p2, payload, r, _ = _a139_inputs(missing_on_disk, p)
+    c1 = fm.C1.from_dict(payload["final"]["c1"])
+    fin, p2f = np.isfinite(it.gen_s), np.isfinite(p2.gen_s)
+    g, ig = p1.group[it.gen_rows], [p1.acq_group[it.imp_r], p1.col_group[it.imp_c]]
+    cg, ci = c1.llr(it.gen_s), c1.llr(it.imp_s)
+    qg, qi = c1.llr(p2.gen_s), c1.llr(p2.imp_s)
+    vd = fd.VerificationData
+    p1_lost, p2_lost = _lost_by_hand(np.r_[cg[fin], ci]), _lost_by_hand(np.r_[qg[p2f], qi])
+    cells = {
+        "P1_end_to_end": (vd(cg, g, ci, ig, p1.n), vd(it.gen_s, g, it.imp_s, ig, p1.n), p1_lost),
+        "P1_comparison": (
+            vd(cg[fin], g[fin], ci, ig, p1.n),
+            vd(it.gen_s[fin], g[fin], it.imp_s, ig, p1.n),
+            p1_lost,
+        ),
+        "P2_end_to_end": (
+            vd(qg, p2.gen_group, qi, p2.imp_groups, p2.n),
+            vd(p2.gen_s, p2.gen_group, p2.imp_s, p2.imp_groups, p2.n),
+            p2_lost,
+        ),
+        "P2_comparison": (
+            vd(qg[p2f], p2.gen_group[p2f], qi, p2.imp_groups, p2.n),
+            vd(p2.gen_s[p2f], p2.gen_group[p2f], p2.imp_s, p2.imp_groups, p2.n),
+            p2_lost,
+        ),
+    }
+    inv = r["descriptive"]["c1_invariance"]
+    assert inv["distinct_scores_lost_to_float32"] == p1_lost  # kept as before
+    assert (~fin).any() and (~p2f).any()  # misses present: the two levels differ
+    for name, (c1v, b0v, lost) in cells.items():
+        e = inv[name]
+        assert e["C1"] == round(_point(c1v), 6), (p, name)
+        assert e["B0"] == round(_point(b0v), 6), (p, name)
+        assert e["difference"] == pytest.approx(_point(c1v) - _point(b0v), abs=1e-6), name
+        assert e["distinct_scores_lost_to_ties"] == lost, name
+    # the comparison-level B0 cell is the existing descriptive comparison-level value
+    assert inv["P1_comparison"]["B0"] == r["descriptive"]["comparison_level_P1"]["B0"]
+    assert inv["P1_end_to_end"]["B0"] == r["H6a"]["fnmr_B0"]["value"]
+
+
+def test_a139_1_lost_to_ties_counts_float32_merges():
+    base = np.float64(np.float32(0.5))
+    close = np.array([base, base + 1e-12, base + 2e-12, 0.25, 0.25])
+    assert rq6._lost(close) == 2  # three float64 values become one float32
+    assert rq6._lost(np.array([0.25, 0.5])) == 0
+    assert rq6._diff(0.3, None) is None and rq6._diff(0.3, 0.1) == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("p", PIPES)
+def test_a139_2_h6a_d_at_comparison_level_on_m_is_paired(missing_on_disk, p):
+    p1, it, _, payload, r, weights = _a139_inputs(missing_on_disk, p)
+    f1 = fm.F1.from_dict(payload["final"]["f1"])
+    gen_z, imp_z = _p1_f1_scores(p1, it, f1)
+    fin = np.isfinite(it.gen_s)
+    g, ig = p1.group[it.gen_rows][fin], [p1.acq_group[it.imp_r], p1.col_group[it.imp_c]]
+    b = common.rate(
+        fd.VerificationData(it.gen_s[fin], g, it.imp_s, ig, p1.n), SMALL["fmr"], weights
+    )
+    f = common.rate(fd.VerificationData(gen_z, g, imp_z, ig, p1.n), SMALL["fmr"], weights)
+    want = rq6._clean(common.estimate(f[0] - b[0], f[1] - b[1]))
+    got = r["descriptive"]["H6a_D_comparison_level"]
+    assert got == {"population": "M, P1, comparison level", **want}
+    assert got["ci95"]["low"] is not None  # not vacuous
+    assert "H6a_D_comparison_level" not in r["H6a"]  # H6a is decided end to end only
+
+
+@pytest.mark.parametrize("p", PIPES)
+def test_a139_3_comparison_level_failure_counts_and_h6b_exclusions(missing_on_disk, p):
+    p1, it, p2, _, r, _ = _a139_inputs(missing_on_disk, p)
+    fmr, fin, p2f = SMALL["fmr"], np.isfinite(it.gen_s), np.isfinite(p2.gen_s)
+    g = p1.group[it.gen_rows]
+    desc = r["descriptive"]
+    want = {
+        "P1": fd.failures(it.gen_s[fin], g[fin], it.imp_s, fmr),
+        "P2": fd.failures(p2.gen_s[p2f], p2.gen_group[p2f], p2.imp_s, fmr),
+    }
+    for name, (n, k) in want.items():
+        assert desc["failure_counts_comparison_level"][name] == {
+            "failures": n,
+            "failing_people": common.people(k),
+        }, name
+        assert "met" not in desc["failure_counts_comparison_level"][name]  # gates nothing
+    assert desc["h6b_excluded_genuine"] == {"P1": int((~fin).sum()), "P2": int((~p2f).sum())}
+    assert desc["h6b_excluded_genuine"]["P1"] > 0
+    # the end-to-end gate is unchanged: misses count there and only there
+    e2e = r["genuine_failure_minimum"]["P1"]["failures"]
+    assert e2e == want["P1"][0] + desc["h6b_excluded_genuine"]["P1"]
+    assert desc["role"].startswith("descriptive")
+
+
+@pytest.mark.parametrize("p", PIPES)
+def test_a139_4_and_5_p2_cllr_cal_interval_and_c1_on_p2(missing_on_disk, p):
+    _, _, p2, payload, r, weights = _a139_inputs(missing_on_disk, p)
+    f1 = fm.F1.from_dict(payload["final"]["f1"])
+    q = cal.PavMap.from_dict(payload["calibration"]["q"])
+    fin = np.isfinite(p2.gen_s)
+    z = np.r_[
+        f1.z_pair(p2.gen_s[fin], p2.x[p2.gi[fin]], p2.x[p2.gj[fin]]),
+        f1.z_pair(p2.imp_s, p2.x[p2.ii], p2.x[p2.ij]),
+    ]
+    y = np.r_[np.ones(int(fin.sum()), bool), np.zeros(len(p2.imp_s), bool)]
+    llr = q.llr(z, 1e-4)
+    reps = []
+    for w in weights:
+        cw = np.r_[w[p2.gen_group[fin]], w[p2.imp_groups[0]] * w[p2.imp_groups[1]]]
+        cw = cw.astype(np.float64)
+        reps.append(cal.cllr(llr, y, cw) - cal.CllrMin(z, y).value(cw))
+    point = cal.cllr(llr, y) - cal.CllrMin(z, y).value()
+    want = rq6._clean(common.estimate(point, np.asarray(reps)))
+    got = r["H6b"]["P2_cllr_cal_transfer_estimate"]
+    assert got == {**want, "role": "descriptive (transfer)"}
+    assert got["value"] == r["H6b"]["P2_cllr_cal_transfer"]  # the existing point, unchanged
+    assert got["ci95"]["low"] is not None
+    # (5) C1 on P2, as C1 on P1 (point)
+    c1 = fm.C1.from_dict(payload["final"]["c1"])
+    s = np.r_[p2.gen_s[fin], p2.imp_s.astype(np.float64)]
+    c1_p2 = cal.cllr(c1.llr(s), y) - cal.CllrMin(s, y).value()
+    assert r["H6b"]["C1_P2_cllr_cal"] == pytest.approx(round(c1_p2, 6), abs=1e-6)
+    assert "C1_cllr_cal" in r["H6b"]  # C1 on P1 kept
+    assert r["H6b"]["C1_P2_cllr_cal_role"] == rq6.C1_P2_ROLE
+    assert rq6.C1_P2_ROLE.startswith("descriptive") and "decides nothing" in rq6.C1_P2_ROLE
+    assert "C1_cllr_cal_role" not in r["H6b"]  # the existing C1 on P1 entry is untouched
+
+
+_NONE = (None, np.full(REPS, np.nan))
+
+
+@pytest.mark.parametrize(
+    "rates, present",
+    [
+        ((_spread(0.30, 0.01), _NONE, _spread(0.27, 0.005), _flat(0.12)), "dP1"),
+        ((_NONE, _flat(0.10), _flat(0.20), _spread(0.12, 0.01)), "dP2"),
+    ],
+    ids=["p2_baseline_not_estimable", "p1_baseline_not_estimable"],
+)
+def test_a139_7_dp1_and_dp2_are_reported_whenever_their_own_rates_are(
+    val_inputs, monkeypatch, rates, present
+):
+    fake = _fake_rates(*rates)
+    monkeypatch.setattr(common, "rate", fake)
+    r = rq6.evaluate_list(*val_inputs[ARCFACE], _gap_cfg(), replicates=REPS, seed=0)
+    assert fake.calls == 4
+    gap = r["gap"]
+    # no G_B0, G_F1, L, R, estimable or applicable flag; labelled descriptive (A139)
+    assert set(gap) == {present, "role"}
+    assert gap["role"] == rq6.PARTIAL_GAP_ROLE and gap["role"].startswith("descriptive")
+    assert "decides nothing" in gap["role"]
+    (b0, b0r), (f1, f1r) = (rates[0], rates[2]) if present == "dP1" else (rates[1], rates[3])
+    assert gap[present] == common.estimate(f1 - b0, f1r - b0r)
+    p10 = _phase10(r)
+    assert (p10["condition_1"], p10["condition_2"]) == ("not established", rq6.NOT_APPLICABLE)
+    if present == "dP2":
+        assert r["H6a"]["verdict"] == common.INCONCLUSIVE  # H6a still needs its own rates
+
+
+def test_a139_a_full_gap_carries_no_partial_gap_label(val_inputs, monkeypatch):
+    """With all four rates the gap block is as before: no A139 role label."""
+    rates = (_spread(0.30, 0.01), _flat(0.10), _spread(0.27, 0.005), _flat(0.12))
+    monkeypatch.setattr(common, "rate", _fake_rates(*rates))
+    r = rq6.evaluate_list(*val_inputs[ARCFACE], _gap_cfg(), replicates=REPS, seed=0)
+    assert {"G_B0", "G_F1", "dP1", "dP2", "estimable"} <= set(r["gap"])
+    assert "role" not in r["gap"]
+
+
+def test_a139_report_names_the_descriptive_outputs(lab):
+    """The rendered report has a descriptive section naming where each new output
+    sits in metrics.json and stating that none decides anything."""
+    text = rq6.render(lab["metrics"])
+    head, sep, section = text.partition("## Descriptive outputs (A139)")
+    assert sep and "Phase-10 inputs" in head  # after the verdict table and phase-10 line
+    assert "decide nothing" in section
+    for name in (
+        "results.<list>.<pipeline>",
+        "descriptive.role",
+        "failure_counts_comparison_level",
+        "h6b_excluded_genuine",
+        "H6a_D_comparison_level",
+        "c1_invariance",
+        "P1_end_to_end",
+        "P1_comparison",
+        "P2_end_to_end",
+        "P2_comparison",
+        "H6b.P2_cllr_cal_transfer_estimate",
+        "H6b.C1_P2_cllr_cal_role",
+        "gap.dP1",
+        "gap.dP2",
+        "gap.role",
+        "docs/phases/A139_OPEN_READINGS.md",
+    ):
+        assert f"{name}" in section, name
+    # every label the section points to is present in this run's metrics
+    for by_p in lab["metrics"]["results"].values():
+        for r in by_p.values():
+            if "C1_P2_cllr_cal" in r["H6b"]:
+                assert r["H6b"]["C1_P2_cllr_cal_role"] == rq6.C1_P2_ROLE
+            if r["descriptive"]:
+                assert r["descriptive"]["role"].startswith("descriptive")

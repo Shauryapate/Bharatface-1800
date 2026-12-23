@@ -63,6 +63,12 @@ PROPOSAL_FILE = "appendix-proposal.json"
 FOLDS = tuple(range(thinning.N_FOLDS))
 MIN_USABLE = {5: 3, 4: 3, 3: 2}  # model_selection.minimum_usable
 NOT_APPLICABLE = "not applicable"
+# A139 role labels for new descriptive outputs; none of them decides anything
+C1_P2_ROLE = "descriptive (C1 on P2, point); decides nothing (A139)"
+PARTIAL_GAP_ROLE = (
+    "descriptive: dP1 or dP2 alone, as its own rates are estimable; no gap quantity, "
+    "estimability or applicability, decides nothing (A139)"
+)
 
 
 @dataclass(frozen=True)
@@ -115,6 +121,17 @@ def _num(v: Any, digits: int = 6) -> float | None:
         return None
     v = float(v)
     return round(v, digits) if np.isfinite(v) else None
+
+
+def _diff(a: float | None, b: float | None) -> float | None:
+    """a - b, rounded as :func:`_num`; None when either is missing."""
+    return None if a is None or b is None else _num(a - b)
+
+
+def _lost(scores: np.ndarray) -> int:
+    """Distinct float64 scores merged by the verification path's float32 cast."""
+    s = np.asarray(scores, np.float64)
+    return int(len(np.unique(s)) - len(np.unique(s.astype(np.float32))))
 
 
 def _key(eps: float) -> str:
@@ -1196,6 +1213,29 @@ def evaluate_list(tables, st, payload, xmap, cfg: Config, *, replicates: int, se
 
     u7 = {"P1": gate(it.gen_s, g_groups, it.imp_s), "P2": gate(p2.gen_s, p2.gen_group, p2.imp_s)}
     out["genuine_failure_minimum"] = u7
+    # A139 (3), descriptive: comparison-level B0 counts (genuine_failure_minimum.
+    # reported) and the genuine attempts H6b leaves out as acquisition or enrolment
+    # failures (h6b_calibration.score). They gate nothing; the gate above is end to end.
+    p1_fin, p2_fin = np.isfinite(it.gen_s), np.isfinite(p2.gen_s)
+
+    def counts(gen, groups, imp):
+        # fd.failures' rule, inlined so that fd.failures stays the gate's alone
+        t = fd.point_threshold(imp, fmr)
+        fail = np.zeros(len(gen), bool) if t is None else gen.astype(np.float32) <= np.float32(t)
+        n_people = len(set(np.asarray(groups)[fail].tolist()))
+        return {"failures": int(fail.sum()), "failing_people": common.people(n_people)}
+
+    desc: dict[str, Any] = {
+        "role": "descriptive; decides no verdict, estimability or phase-10 quantity (A139)",
+        "failure_counts_comparison_level": {
+            "P1": counts(it.gen_s[p1_fin], g_groups[p1_fin], it.imp_s),
+            "P2": counts(p2.gen_s[p2_fin], p2.gen_group[p2_fin], p2.imp_s),
+        },
+        "h6b_excluded_genuine": {
+            "P1": int((~p1_fin).sum()),
+            "P2": int((~p2_fin).sum()),
+        },
+    }
     rates: dict[str, Any] = {}
 
     def rate(name, vd):
@@ -1215,7 +1255,6 @@ def evaluate_list(tables, st, payload, xmap, cfg: Config, *, replicates: int, se
         gp = p1.acq_pos[it.gen_rows[fin]]
         gen_z[fin] = off[gp] + mult[gp] * it.gen_s[fin]
         imp_z = off[it.imp_r] + mult[it.imp_r] * it.imp_s.astype(np.float64)
-        p2_fin = np.isfinite(p2.gen_s)
         p2_gen = np.full(len(p2.gen_s), fd.MISS)
         p2_gen[p2_fin] = f1.z_pair(p2.gen_s[p2_fin], p2.x[p2.gi[p2_fin]], p2.x[p2.gj[p2_fin]])
         p2_imp = f1.z_pair(p2.imp_s, p2.x[p2.ii], p2.x[p2.ij])
@@ -1281,6 +1320,15 @@ def evaluate_list(tables, st, payload, xmap, cfg: Config, *, replicates: int, se
             )
         dp2 = (gap["dP2"].get("ci95") or {}).get("low")
         gap["transfer_flag"] = bool(dp2 is not None and dp2 > 0)
+    elif fitted:
+        # A139 (7), gap.components "always reported": dP1 and dP2 each whenever its
+        # own two rates are estimable, even when another rate is not (descriptive).
+        if b0_p1[0] is not None and f1_p1[0] is not None:
+            gap["dP1"] = common.estimate(f1_p1[0] - b0_p1[0], f1_p1[1] - b0_p1[1])
+        if b0_p2[0] is not None and f1_p2[0] is not None:
+            gap["dP2"] = common.estimate(f1_p2[0] - b0_p2[0], f1_p2[1] - b0_p2[1])
+        if gap:
+            gap["role"] = PARTIAL_GAP_ROLE
     out["gap"] = gap
     # ---- H6b (comparison level, calibration path)
     h6b: dict[str, Any] = {"population": "M, P1, comparison level"}
@@ -1307,12 +1355,30 @@ def evaluate_list(tables, st, payload, xmap, cfg: Config, *, replicates: int, se
         h6b["reliability"] = _clean(cal.reliability(q.llr(z_all, cfg.epsilon), y))
         p2y = np.r_[np.ones(int(p2_fin.sum()), bool), np.zeros(len(p2_imp), bool)]
         p2z = np.r_[p2_gen[p2_fin], p2_imp]
-        h6b["P2_cllr_cal_transfer"] = _num(
-            cal.cllr(q.llr(p2z, cfg.epsilon), p2y) - cal.CllrMin(p2z, p2y).value()
+        p2_floor = cal.CllrMin(p2z, p2y)
+        p2_llr = q.llr(p2z, cfg.epsilon)
+        h6b["P2_cllr_cal_transfer"] = _num(cal.cllr(p2_llr, p2y) - p2_floor.value())
+        # A139 (4), descriptive: the same point with its 95 % interval from the
+        # shared draws (h6b_calibration.cllr_cal); P2 decides nothing.
+        p2_c, p2_m = _cllr_reps(
+            {"q": p2_llr},
+            p2y,
+            p2.gen_group[p2_fin],
+            (p2.imp_groups[0], p2.imp_groups[1]),
+            weights,
+            p2_floor,
         )
+        h6b["P2_cllr_cal_transfer_estimate"] = {
+            **common.estimate(cal.cllr(p2_llr, p2y) - p2_floor.value(), p2_c["q"] - p2_m),
+            "role": "descriptive (transfer)",
+        }
         c1 = fm.C1.from_dict(payload["final"]["c1"])
         s_all = np.r_[it.gen_s[fin], it.imp_s.astype(np.float64)]
         h6b["C1_cllr_cal"] = _num(cal.cllr(c1.llr(s_all), y) - cal.CllrMin(s_all, y).value())
+        # A139 (5), descriptive: C1 on P2, as C1 on P1 above (point).
+        p2_s = np.r_[p2.gen_s[p2_fin], p2.imp_s.astype(np.float64)]
+        h6b["C1_P2_cllr_cal"] = _num(cal.cllr(c1.llr(p2_s), p2y) - cal.CllrMin(p2_s, p2y).value())
+        h6b["C1_P2_cllr_cal_role"] = C1_P2_ROLE
         h6b["verdict"] = _within(main, delta) if not flags else common.INCONCLUSIVE
     else:
         h6b["verdict"] = common.INCONCLUSIVE
@@ -1323,8 +1389,8 @@ def evaluate_list(tables, st, payload, xmap, cfg: Config, *, replicates: int, se
     h6b["delta"] = delta
     out["H6b"] = h6b
     # ---- descriptive: comparison level, C1 invariance, population F
-    desc: dict[str, Any] = {}
     if fitted:
+        iw = (p1.acq_group[it.imp_r], p1.col_group[it.imp_c])
         b0c = fd.VerificationData(it.gen_s[fin], g_groups[fin], it.imp_s, list(iw), p1.n)
         f1c = fd.VerificationData(gen_z[fin], g_groups[fin], imp_z, list(iw), p1.n)
         key = common.fnmr_key(fmr)
@@ -1332,16 +1398,56 @@ def evaluate_list(tables, st, payload, xmap, cfg: Config, *, replicates: int, se
             "B0": _num(b0c.summary((fmr,))[key]),
             "F1": _num(f1c.summary((fmr,))[key]),
         }
+        # A139 (2): H6a's D at comparison level on M, paired over the shared draws.
+        b0c_rate, f1c_rate = common.rate(b0c, fmr, weights), common.rate(f1c, fmr, weights)
+        d_point = None if b0c_rate[0] is None or f1c_rate[0] is None else f1c_rate[0] - b0c_rate[0]
+        desc["H6a_D_comparison_level"] = {
+            "population": "M, P1, comparison level",
+            **common.estimate(d_point, f1c_rate[1] - b0c_rate[1]),
+        }
         c1 = fm.C1.from_dict(payload["final"]["c1"])
         c1_gen, c1_imp = c1.llr(it.gen_s), c1.llr(it.imp_s)
         c1_vd = p1.verification(it, c1_gen, c1_imp)
-        lost = len(np.unique(np.r_[c1_gen[fin], c1_imp])) - len(
-            np.unique(np.r_[c1_gen[fin], c1_imp].astype(np.float32))
-        )
+        lost = _lost(np.r_[c1_gen[fin], c1_imp])
         desc["c1_invariance"] = {
-            "P1_end_to_end": {"C1": _num(c1_vd.summary((fmr,))[key]), "B0": _num(b0_p1[0])},
+            "P1_end_to_end": {
+                "C1": _num(c1_vd.summary((fmr,))[key]),
+                "B0": _num(b0_p1[0]),
+                "difference": _diff(c1_vd.summary((fmr,))[key], b0_p1[0]),
+                "distinct_scores_lost_to_ties": lost,
+            },
             "distinct_scores_lost_to_float32": int(lost),
         }
+        # A139 (1): the other three cells of c1_invariance_check (point only, M),
+        # C1 and B0 through the same VerificationData construction.
+        c1_p2g, c1_p2i = c1.llr(p2.gen_s), c1.llr(p2.imp_s)
+        p2_lost = _lost(np.r_[c1_p2g[p2_fin], c1_p2i])
+        p2g = p2.gen_group[p2_fin]
+        cells = {
+            "P1_comparison": (
+                fd.VerificationData(c1_gen[fin], g_groups[fin], c1_imp, list(iw), p1.n),
+                b0c,
+                lost,
+            ),
+            "P2_end_to_end": (
+                p2.verification(c1_p2g, c1_p2i),
+                p2.verification(p2.gen_s, p2.imp_s),
+                p2_lost,
+            ),
+            "P2_comparison": (
+                fd.VerificationData(c1_p2g[p2_fin], p2g, c1_p2i, list(p2.imp_groups), p2.n),
+                fd.VerificationData(p2.gen_s[p2_fin], p2g, p2.imp_s, list(p2.imp_groups), p2.n),
+                p2_lost,
+            ),
+        }
+        for name, (c1v, b0v, n_lost) in cells.items():
+            c1f, b0f = c1v.summary((fmr,))[key], b0v.summary((fmr,))[key]
+            desc["c1_invariance"][name] = {
+                "C1": _num(c1f),
+                "B0": _num(b0f),
+                "difference": _diff(c1f, b0f),
+                "distinct_scores_lost_to_ties": n_lost,
+            }
     out["descriptive"] = desc
     out["flags"] = flags
     return out
@@ -1544,6 +1650,22 @@ def render(m: dict[str, Any]) -> str:
         ),
         "",
         "Phase-10 inputs (ArcFace): " + json.dumps(m["phase10_inputs"]),
+        "",
+        "## Descriptive outputs (A139)",
+        "",
+        "These outputs are descriptive and decide nothing: no verdict, no estimability "
+        "flag, no gap applicability and no phase-10 input. In `metrics.json`, under "
+        "`results.<list>.<pipeline>`:",
+        "",
+        "- `descriptive` (label `descriptive.role`): `failure_counts_comparison_level`, "
+        "`h6b_excluded_genuine`, `H6a_D_comparison_level` and `c1_invariance` "
+        "(`P1_end_to_end`, `P1_comparison`, `P2_end_to_end`, `P2_comparison`);",
+        "- `H6b.P2_cllr_cal_transfer_estimate` (label in its `role`) and "
+        "`H6b.C1_P2_cllr_cal` (label `H6b.C1_P2_cllr_cal_role`);",
+        "- `gap.dP1` or `gap.dP2` reported alone when only its own rates are estimable "
+        "(label `gap.role`).",
+        "",
+        "Open and provisional readings: `docs/phases/A139_OPEN_READINGS.md`.",
         "",
     ]
     return "\n".join(lines)
